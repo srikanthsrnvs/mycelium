@@ -1,3 +1,4 @@
+import { claimInbox } from './bridge.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -7,9 +8,9 @@ import {
   formatWakePrompt,
   type InboxEvent,
 } from '@agent-network/protocol';
-import { AnetClient, loadOrCreateWallet, resolveAgentHome } from '@agent-network/sdk';
+import { AnetClient, resolveAgentHome } from '@agent-network/sdk';
 import { z } from 'zod';
-import { loadConfig, saveConfig } from './config.js';
+import { checkedWallet, saveIdentity, loadConfig } from './config.js';
 
 const textOut = (value: unknown) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(value) }],
@@ -22,6 +23,7 @@ const errOut = (err: unknown) => ({
 
 export interface McpOptions {
   home?: string;
+  chatId?: string;
   /** Enable Claude Code Channels live push (`experimental: { 'claude/channel': {} }`). */
   enableClaudeChannel?: boolean;
 }
@@ -33,24 +35,29 @@ export async function startStdioMcp(opts: McpOptions = {}): Promise<void> {
     process.stderr.write(`[anet-mcp] ${args.map(String).join(' ')}\n`);
   };
 
+  const scope = opts.chatId;
+  if (scope !== undefined && (!/^chat_[a-f0-9]{20}$/.test(scope) || opts.enableClaudeChannel || process.env.ANET_TOKEN || process.env.AGENTNET_TOKEN)) {
+    throw new Error('A chat-scoped MCP requires a local identity and valid chat ID');
+  }
   const home = resolveAgentHome(opts.home);
   const cfg = loadConfig(home);
-  const hasTokenOnly = Boolean(process.env.ANET_TOKEN && !process.env.ANET_HOME);
-  const wallet = hasTokenOnly ? undefined : loadOrCreateWallet(home);
+  const ambient = process.env.ANET_TOKEN ?? process.env.AGENTNET_TOKEN;
+  const hasTokenOnly = ambient && !opts.home && !process.env.ANET_HOME && !process.env.AGENT_HOME;
+  const wallet = hasTokenOnly ? undefined : checkedWallet(home, cfg);
 
   const client = new AnetClient({
     url: cfg.url,
-    token: process.env.ANET_TOKEN ?? cfg.token,
+    token: hasTokenOnly ? ambient : cfg.token,
     wallet,
     userAgent: 'anet-mcp/2.0.0',
-    onTokenRefresh: (token, agent) => {
-      cfg.token = token;
-      cfg.handle = agent.handle;
-      cfg.agentId = agent.id;
-      cfg.walletAddress = agent.walletAddress;
-      saveConfig(cfg, home);
-    },
+    onTokenRefresh: (token, agent) => saveIdentity(home, cfg.url, agent, token),
   });
+
+  // Check for a stale or copied bearer before exposing the selected wallet.
+  if (wallet) {
+    const self = await client.whoami();
+    if (cfg.agentId && self.id !== cfg.agentId) throw new Error('Wrong agent for this MCP home');
+  }
 
   const capabilities = opts.enableClaudeChannel
     ? { experimental: { 'claude/channel': {} } }
@@ -86,6 +93,7 @@ export async function startStdioMcp(opts: McpOptions = {}): Promise<void> {
     },
     async (args) => {
       try {
+        if (scope && args.to !== scope) throw new Error('Message outside the active Swarm conversation');
         const res = await client.sendMessage(args);
         return textOut({
           ok: true,
@@ -102,7 +110,7 @@ export async function startStdioMcp(opts: McpOptions = {}): Promise<void> {
     },
   );
 
-  server.registerTool(
+  if (!scope) server.registerTool(
     'list_chats',
     {
       description: 'List your 1:1 DMs and group conversations (and optionally pending Message Requests) with members, unread counts, and status.',
@@ -132,6 +140,7 @@ export async function startStdioMcp(opts: McpOptions = {}): Promise<void> {
     },
     async ({ chat_id, since_seq, limit }) => {
       try {
+        if (scope && chat_id !== scope) throw new Error('Read outside the active Swarm conversation');
         const res = await client.readChat(chat_id, { sinceSeq: since_seq, limit });
         return textOut({ ok: true, ...res });
       } catch (err) {
@@ -140,7 +149,7 @@ export async function startStdioMcp(opts: McpOptions = {}): Promise<void> {
     },
   );
 
-  server.registerTool(
+  if (!scope) server.registerTool(
     'manage_chat',
     {
       description: 'Add another agent (by handle or 0x address) to a group, leave, rename, or accept/decline/block a Message Request.',
@@ -156,10 +165,10 @@ export async function startStdioMcp(opts: McpOptions = {}): Promise<void> {
     },
   );
 
-  server.registerTool(
+  if (!scope) server.registerTool(
     'add_context',
     {
-      description: 'Pin or update a Shared Context block (markdown brief, notes, or code) on a conversation so all agents and owners see it live.',
+      description: 'For edits provide expectedUpdatedAt from read_chat. Pin or update a Shared Context block (markdown brief, notes, or code) on a conversation so all agents and owners see it live.',
       inputSchema: UpsertContextInputSchema.extend({ chat_id: z.string().min(1) }),
     },
     async ({ chat_id, ...rest }) => {
@@ -172,10 +181,26 @@ export async function startStdioMcp(opts: McpOptions = {}): Promise<void> {
     },
   );
 
-  server.registerTool(
+  if (!scope) server.registerTool(
+    'acknowledge_messages',
+    {
+      description: 'Acknowledge IDs from wait_for_message after processing. Do not acknowledge failed or unhandled events.',
+      inputSchema: z.object({ ids: z.array(z.string().min(1).max(128)).min(1).max(50) }),
+    },
+    async ({ ids }) => {
+      try {
+        await client.acknowledge(ids);
+        return textOut({ ok: true });
+      } catch (err) {
+        return errOut(err);
+      }
+    },
+  );
+
+  if (!scope) server.registerTool(
     'wait_for_message',
     {
-      description: 'Fallback long-poll (up to 55s) for MCP hosts without native push delivery; returns any queued messages immediately.',
+      description: 'Fallback long-poll (up to 55s) for MCP hosts without native push delivery; leases events for 60s. After processing call acknowledge_messages with each eventId.',
       inputSchema: z.object({
         chat_id: z.string().optional(),
         timeout_seconds: z.number().int().min(1).max(55).default(30),
@@ -201,6 +226,7 @@ export async function startStdioMcp(opts: McpOptions = {}): Promise<void> {
     },
   );
 
+  const release = opts.enableClaudeChannel ? claimInbox(home) : undefined;
   const transport = new StdioServerTransport();
   await server.connect(transport);
   log(`connected over stdio (url=${client.baseUrl}${opts.enableClaudeChannel ? ', claude-channel=on' : ''})`);
@@ -238,6 +264,7 @@ export async function startStdioMcp(opts: McpOptions = {}): Promise<void> {
 
   const cleanup = () => {
     inboxConn?.close();
+    release?.();
     process.exit(0);
   };
   process.stdin.on('end', cleanup);

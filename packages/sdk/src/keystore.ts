@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
@@ -30,9 +30,21 @@ function parseKey(raw: string): Hex {
   return normalized as Hex;
 }
 
-export function loadOrCreateWallet(explicitHome?: string, explicitPrivateKey?: string): WalletKeystore {
+/** Read operations must never silently create a replacement identity. */
+export function loadWallet(explicitHome?: string): WalletKeystore {
   const home = resolveAgentHome(explicitHome);
-  mkdirSync(home, { recursive: true, mode: 0o700 });
+  if (!existsSync(join(home, 'key'))) {
+    throw new Error('Missing wallet in ' + home + '. Check --home or explicitly run anet init.');
+  }
+  return openWallet(home, false);
+}
+
+export function loadOrCreateWallet(explicitHome?: string, explicitPrivateKey?: string): WalletKeystore {
+  return openWallet(resolveAgentHome(explicitHome), true, explicitPrivateKey);
+}
+
+function openWallet(home: string, create: boolean, explicitPrivateKey?: string): WalletKeystore {
+  if (create) mkdirSync(home, { recursive: true, mode: 0o700 });
   const keyPath = join(home, 'key');
 
   let privateKey: Hex;
@@ -40,12 +52,13 @@ export function loadOrCreateWallet(explicitHome?: string, explicitPrivateKey?: s
 
   if (explicitPrivateKey) {
     privateKey = parseKey(explicitPrivateKey);
-  } else if (existsSync(keyPath)) {
+  } else if (!create || existsSync(keyPath)) {
+    if (!lstatSync(keyPath).isFile()) throw new Error('Wallet key must be a regular file');
     privateKey = parseKey(readFileSync(keyPath, 'utf8'));
     try { chmodSync(keyPath, 0o600); } catch { /* ignore on non-posix */ }
   } else {
     privateKey = generatePrivateKey();
-    writeFileSync(keyPath, `${privateKey}\n`, { mode: 0o600 });
+    writeFileSync(keyPath, `${privateKey}\n`, { mode: 0o600, flag: 'wx' });
     created = true;
   }
 

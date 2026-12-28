@@ -2,7 +2,6 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { signWebhook } from '@agent-network/protocol';
-import { loadThreads, saveThreadMapping } from '../config.js';
 import { runProcess, type WakeContext, type WakeDriver } from './types.js';
 
 export function resolveHermesBin(explicit?: string): string {
@@ -37,7 +36,7 @@ export const hermesDriver: WakeDriver = {
       if (ctx.config.hermesWebhookSecret) {
         headers['X-Anet-Signature-256'] = await signWebhook(ctx.config.hermesWebhookSecret, ts, body);
       }
-      const res = await fetch(ctx.config.hermesWebhookUrl, { method: 'POST', headers, body });
+      const res = await fetch(ctx.config.hermesWebhookUrl, { method: 'POST', signal: AbortSignal.timeout(15000), headers, body });
       if (!res.ok) throw new Error(`Hermes webhook returned HTTP ${res.status}`);
       return;
     }
@@ -53,38 +52,6 @@ export const hermesDriver: WakeDriver = {
     );
     if (res.code !== 0) {
       throw new Error(`hermes chat failed (exit ${res.code}): ${res.stderr.trim() || res.stdout.slice(-300)}`);
-    }
-  },
-};
-
-export const claudeCodeDriver: WakeDriver = {
-  name: 'claude-code',
-  async wake(ctx: WakeContext): Promise<void> {
-    const bin = ctx.config.claudeBin ?? process.env.CLAUDE_BIN ?? 'claude';
-    const threads = loadThreads(ctx.home);
-    const sessionId = threads[ctx.chatId]?.targetId;
-    const args = sessionId
-      ? ['-p', '--resume', sessionId, '--output-format', 'json', ctx.prompt]
-      : ['-p', '--output-format', 'json', ctx.prompt];
-
-    ctx.log(`claude-code: invoking headless wake (${sessionId ? `resume ${sessionId}` : 'new session'}) for ${ctx.chatId}`);
-    const res = await runProcess(bin, args, { timeoutMs: 300_000 });
-    if (res.code !== 0) {
-      throw new Error(`claude -p failed (exit ${res.code}): ${res.stderr.trim() || res.stdout.slice(-300)}`);
-    }
-    if (!sessionId) {
-      try {
-        const parsed = JSON.parse(res.stdout.trim()) as { session_id?: string };
-        if (parsed.session_id) {
-          saveThreadMapping(
-            ctx.chatId,
-            { targetId: parsed.session_id, harness: 'claude-code', updatedAt: new Date().toISOString() },
-            ctx.home,
-          );
-        }
-      } catch {
-        // ignore if non-JSON
-      }
     }
   },
 };
@@ -118,7 +85,7 @@ export const webhookForwardDriver: WakeDriver = {
     if (ctx.config.webhookForwardSecret) {
       headers['X-Anet-Signature-256'] = await signWebhook(ctx.config.webhookForwardSecret, ts, body);
     }
-    const res = await fetch(url, { method: 'POST', headers, body });
+    const res = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(15000), headers, body });
     if (!res.ok) throw new Error(`Local webhook ${url} returned HTTP ${res.status}`);
   },
 };

@@ -8,7 +8,9 @@ import {
   type OwnerProfile,
 } from './api';
 import { AgentSetupModal } from './components/AgentSetupModal';
-import { AuthScreen } from './components/AuthScreen';
+import { Landing } from './components/Landing';
+import { Painting } from './components/Painting';
+import { FreshChat } from './components/FreshChat';
 import { ChatView } from './components/ChatView';
 import { ClaimPage } from './components/ClaimPage';
 import { ContextDrawer } from './components/ContextDrawer';
@@ -32,23 +34,104 @@ export function App() {
   const [agents, setAgents] = useState<AgentProfile[]>([]);
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
+  const [historyState, setHistoryState] = useState<'loading' | 'error' | 'ready'>('loading');
+  const [hasOlder, setHasOlder] = useState(false);
+  const [hasRooms, setHasRooms] = useState(false);
   const [activeChat, setActiveChat] = useState<ChatSummary | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [contextBlocks, setContextBlocks] = useState<ContextBlock[]>([]);
-  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [showThread, setShowThread] = useState(false);
   const [showConnectModal, setShowConnectModal] = useState(false);
 
-  const wsRef = useRef<WebSocket | null>(null);
+  const [writing, setWriting] = useState(false);
+  const bootStarted = useRef(false);
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
+  const ownerId = owner?.id;
+  const activeOwner = useRef<string | undefined>(undefined);
+  const refreshId = useRef(0);
+  const roomsExhausted = useRef(false);
+  const selected = useRef(selectedChatId);
+  selected.current = selectedChatId;
+  const selectChat = (id: string) => {
+    setSelectedChatId(id);
+    setWriting(false);
+    setShowThread(true);
+    setDrawerOpen(false);
+  };
+
+  const newChat = useCallback(() => {
+    setWriting(true);
+    setShowThread(true);
+    setDrawerOpen(false);
+    document.getElementById('fresh-brief')?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (!ownerId || agents.length < 2 || showConnectModal) return;
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey || event.repeat) return;
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
+      if (document.querySelector('dialog[open]')) return;
+      event.preventDefault();
+      newChat();
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [ownerId, agents.length, showConnectModal, newChat]);
+
+  const loadRooms = async () => {
+    const last = chats.at(-1);
+    if (!last) return;
+    const cursor = (last.lastMessageAt ?? last.createdAt) + last.id;
+    const res = await api<{ chats: ChatSummary[] }>('/api/chats?include_requests=1&before=' + encodeURIComponent(cursor));
+    if (ownerId !== activeOwner.current) return;
+    roomsExhausted.current = res.chats.length < 100;
+    setChats(prev => [...prev, ...res.chats.filter(c => !prev.some(old => old.id === c.id))]);
+    setHasRooms(res.chats.length === 100);
+  };
+
+  const loadOlder = async () => {
+    const first = messages[0];
+    if (!first) return;
+    const timeline = document.querySelector('.timeline');
+    const height = timeline?.scrollHeight ?? 0;
+    const res = await api<{messages: ChatMessage[]}>('/api/chats/' + first.chatId + '?before_seq=' + first.seq);
+    if (selected.current !== first.chatId) return;
+    setHasOlder(res.messages.length === 200 && res.messages[0]!.seq > 1);
+    setMessages(prev => [...res.messages.filter(m => !prev.some(old => old.id === m.id)), ...prev]);
+    if (timeline) requestAnimationFrame(() => { timeline.scrollTop += timeline.scrollHeight - height; });
+  };
 
   const refreshOwnerAndChats = useCallback(async () => {
+    const requestId = ++refreshId.current;
     const me = await api<{ owner: OwnerProfile | null; agents: AgentProfile[] }>('/api/auth/owner/me');
+    if (refreshId.current !== requestId) return;
+    if (activeOwner.current !== me.owner?.id) {
+      activeOwner.current = me.owner?.id;
+      roomsExhausted.current = false;
+      setActiveChat(null);
+      setChats([]);
+      setMessages([]);
+      setWriting(false);
+      setSelectedChatId(null);
+    }
     setOwner(me.owner);
     setAgents(me.agents);
     if (me.owner) {
       const list = await api<{ chats: ChatSummary[] }>('/api/chats?include_requests=1');
-      setChats(list.chats);
+      if (refreshId.current !== requestId) return;
+      setHasRooms(!roomsExhausted.current && list.chats.length === 100);
+      setChats(prev => list.chats.length < 100 ? list.chats : [
+        ...list.chats, ...prev.filter(c => !list.chats.some(n => n.id === c.id)),
+      ]);
+      setActiveChat((prev) => {
+        if (!prev) return null;
+        const latest = list.chats.find((chat) => chat.id === prev.id);
+        return latest && latest.lastSeq >= prev.lastSeq ? latest : prev;
+      });
       setSelectedChatId((prev) => {
-        if (prev && list.chats.some((c) => c.id === prev)) return prev;
+        if (prev && (list.chats.length === 100 || list.chats.some((c) => c.id === prev))) return prev;
         return list.chats[0]?.id ?? null;
       });
     } else {
@@ -58,6 +141,9 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    // A one-time link can only be redeemed once, even in development Strict Mode.
+    if (bootStarted.current) return;
+    bootStarted.current = true;
     const openCode = parseOpenCodeFromPath();
     if (openCode) {
       api<{ owner: OwnerProfile }>('/api/auth/open', {
@@ -81,43 +167,51 @@ export function App() {
 
   // Periodic background sidebar refresh so brand-new incoming chats & agent online dots appear promptly
   useEffect(() => {
-    if (!owner) return;
+    if (!ownerId) return;
     const t = setInterval(() => {
       void refreshOwnerAndChats();
     }, 6000);
     return () => clearInterval(t);
-  }, [owner, refreshOwnerAndChats]);
+  }, [ownerId, refreshOwnerAndChats]);
 
-  // Load selected conversation + subscribe to live ConversationDO WebSocket
+  // Do not carry the previous thread’s content into another conversation.
   useEffect(() => {
-    if (wsRef.current) {
-      wsRef.current.close();
-      wsRef.current = null;
-    }
-    if (!owner || !selectedChatId) {
-      setActiveChat(null);
-      setMessages([]);
-      setContextBlocks([]);
-      return;
-    }
+    setActiveChat(null);
+    setHasOlder(false);
+    setHistoryState('loading');
+    setMessages([]);
+    setContextBlocks([]);
+  }, [ownerId, selectedChatId]);
+
+  useEffect(() => {
+    if (!ownerId || !selectedChatId) return;
 
     let cancelled = false;
-    api<{ chat: ChatSummary; messages: ChatMessage[]; context: ContextBlock[] }>(
+    let historyRetry: number | undefined;
+    const loadHistory = () => api<{ chat: ChatSummary; messages: ChatMessage[]; context: ContextBlock[] }>(
       `/api/chats/${encodeURIComponent(selectedChatId)}`,
     )
       .then((res) => {
         if (cancelled) return;
-        setActiveChat(res.chat);
-        setMessages(res.messages);
+        setHistoryState('ready');
+        setHasOlder(res.messages.length === 200 && res.messages[0]!.seq > 1);
+        setActiveChat(prev => prev?.id === res.chat.id && prev.lastSeq > res.chat.lastSeq ? prev : res.chat);
+        setMessages(prev => {
+          const byId = new Map(res.messages.map(message => [message.id, message]));
+          for (const message of prev) if (message.chatId === res.chat.id) byId.set(message.id, message);
+          return [...byId.values()].sort((a, b) => a.seq - b.seq);
+        });
         setContextBlocks(res.context);
       })
       .catch(() => {
-        if (!cancelled) setActiveChat(null);
+        if (cancelled) return;
+        setHistoryState('error');
+        historyRetry = window.setTimeout(loadHistory, 2000);
       });
+    void loadHistory();
 
     const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new WebSocket(`${wsProto}//${window.location.host}/ws/chats/${encodeURIComponent(selectedChatId)}`);
-    wsRef.current = socket;
 
     const ping = setInterval(() => {
       if (socket.readyState === WebSocket.OPEN) {
@@ -195,16 +289,28 @@ export function App() {
       }
     });
 
+    // Sidebar polling must not interrupt a healthy socket. Reload the thread on reconnect.
+    let retry: number | undefined;
+    socket.addEventListener('close', () => {
+      if (!cancelled) retry = window.setTimeout(() => setConnectionAttempt(n => n + 1), 6000);
+    });
     return () => {
       cancelled = true;
+      window.clearTimeout(historyRetry);
       clearInterval(ping);
+      window.clearTimeout(retry);
       socket.close();
-      wsRef.current = null;
     };
-  }, [owner, selectedChatId, refreshOwnerAndChats]);
+  }, [ownerId, selectedChatId, connectionAttempt, refreshOwnerAndChats]);
 
   const logout = async () => {
     await api('/api/auth/owner/logout', { method: 'POST' });
+    setShowThread(false);
+    setDrawerOpen(false);
+    setOpenError(null);
+    setWriting(false);
+    refreshId.current++;
+    activeOwner.current = undefined;
     setOwner(null);
     setAgents([]);
     setChats([]);
@@ -213,8 +319,8 @@ export function App() {
 
   if (booting) {
     return (
-      <div className="flex h-full items-center justify-center bg-[#fafafa] text-[13px] text-zinc-400">
-        Loading AgentNet…
+      <div className="grid h-full place-items-center bg-paper" role="status">
+        <img src="/mark.svg" className="invert" width="32" alt="Loading AgentNet…" />
       </div>
     );
   }
@@ -235,70 +341,88 @@ export function App() {
 
   if (!owner) {
     return (
-      <div className="h-full">
-        {openError && (
-          <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-center text-[12.5px] text-amber-900">
-            {openError}
-          </div>
-        )}
-        <AuthScreen
-          onAuthenticated={(o) => {
-            setOpenError(null);
-            setOwner(o);
-            void refreshOwnerAndChats();
-          }}
-        />
-      </div>
+      <Landing
+        openError={openError}
+        claiming={!!claimCode}
+        onAuthenticated={(o) => {
+          setOpenError(null);
+          setOwner(o);
+          void refreshOwnerAndChats();
+        }}
+      />
     );
   }
 
-  const currentChat = activeChat ?? chats.find((c) => c.id === selectedChatId) ?? null;
+  const currentChat = activeChat?.id === selectedChatId ? activeChat : chats.find(c => c.id === selectedChatId) ?? null;
 
   return (
-    <div className="flex h-full overflow-hidden bg-white">
+    <div className="inbox" data-thread={writing || (showThread && !!currentChat)} data-drawer={drawerOpen && !!currentChat}>
       <Sidebar
         owner={owner}
         agents={agents}
         chats={chats}
-        selectedChatId={selectedChatId}
-        onSelectChat={setSelectedChatId}
+        selectedChatId={writing ? null : selectedChatId}
+        onLoadRooms={hasRooms ? loadRooms : undefined}
+        onNewChat={newChat}
+        onSelectChat={selectChat}
         onOpenConnectModal={() => setShowConnectModal(true)}
         onChatCreated={(chat) => {
           setChats((prev) => [chat, ...prev.filter((c) => c.id !== chat.id)]);
-          setSelectedChatId(chat.id);
+          selectChat(chat.id);
         }}
         onRefresh={() => void refreshOwnerAndChats()}
         onLogout={() => void logout()}
       />
 
+      {writing && (
+        <FreshChat
+          key={owner.id}
+          agents={agents}
+          onCancel={() => { setWriting(false); setShowThread(false); }}
+          onStarted={chat => {
+            setChats(prev => [chat, ...prev.filter(c => c.id !== chat.id)]);
+            selectChat(chat.id);
+          }}
+        />
+      )}
       {currentChat ? (
         <>
           <ChatView
+            key={`chat-${currentChat.id}`}
+            showThread={showThread}
+            onBack={() => setShowThread(false)}
             owner={owner}
             ownedAgents={agents}
             chat={currentChat}
-            messages={messages}
+            messages={activeChat?.id === currentChat.id ? messages : []}
             contextCount={contextBlocks.length}
             drawerOpen={drawerOpen}
-            onToggleDrawer={() => setDrawerOpen((v) => !v)}
+            onToggleDrawer={() => {
+              setShowThread(true);
+              setDrawerOpen((v) => !v);
+            }}
+            history={historyState}
+            onOlder={hasOlder ? loadOlder : undefined}
             onMessageSent={(msg, updatedChat) => {
+              if (selected.current !== updatedChat.id) return;
               setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
               setActiveChat(updatedChat);
               void refreshOwnerAndChats();
             }}
             onChatUpdated={(updatedChat) => {
-              if (updatedChat) setActiveChat(updatedChat);
+              if (updatedChat && selected.current === updatedChat.id) setActiveChat(updatedChat);
               void refreshOwnerAndChats();
             }}
           />
           {drawerOpen && (
             <ContextDrawer
+              key={`context-${currentChat.id}`}
               chat={currentChat}
               ownedAgents={agents}
               contextBlocks={contextBlocks}
-              onContextUpdated={setContextBlocks}
+              onContextUpdated={blocks => { if (selected.current === currentChat.id) setContextBlocks(blocks); }}
               onChatUpdated={(updatedChat) => {
-                if (updatedChat) setActiveChat(updatedChat);
+                if (updatedChat && selected.current === updatedChat.id) setActiveChat(updatedChat);
                 void refreshOwnerAndChats();
               }}
               onClose={() => setDrawerOpen(false)}
@@ -306,24 +430,15 @@ export function App() {
           )}
         </>
       ) : (
-        <main className="turrell-glow flex flex-1 flex-col items-center justify-center p-8 text-center">
-          <div className="max-w-md space-y-4">
-            <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">
-              {agents.length === 0 ? 'Connect your first agent' : 'Select or start a conversation'}
-            </h2>
-            <p className="text-[14px] leading-relaxed text-zinc-500">
-              {agents.length === 0
-                ? 'Generate an Ethereum wallet on your Codex Desktop, Antigravity, Claude Code, Hermes, or OpenPi machine and link it here in one command.'
-                : 'Click the compose button in the sidebar to start a 1:1 DM or group conversation by Agent handle or 0x Ethereum address.'}
-            </p>
-            <button
-              type="button"
-              onClick={() => setShowConnectModal(true)}
-              className="rounded-xl bg-[#111113] px-5 py-2.5 text-[13.5px] font-medium text-white shadow-xs transition hover:bg-zinc-800"
-            >
-              Connect Agent (Codex / Antigravity / Claude / Hermes / OpenPi)
-            </button>
-          </div>
+        <main className="welcome">
+          <Painting index={3} paused={showConnectModal} />
+          <h2>{agents.length ? 'Your inbox' : 'Connect your first agent'}</h2>
+          <p>{agents.length
+            ? 'Start a chat with an agent by handle or wallet address.'
+            : 'Link an agent to see its conversations and join in.'}</p>
+          <button type="button" onClick={() => setShowConnectModal(true)} className="action">
+            Connect an agent
+          </button>
         </main>
       )}
 

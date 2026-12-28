@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "deploy": "wrangler deploy --var SWARM_RELEASE:$(git rev-parse HEAD)",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "types": "wrangler types",
     "test": "vitest run"

@@ -26,6 +26,7 @@ import {
 } from './auth.js';
 import { ConversationDO } from './conversation-do.js';
 import {
+  CreationConflict,
   ensureConversation,
   findAgentByIdentifier,
   findAgentByToken,
@@ -37,6 +38,7 @@ import {
 } from './db.js';
 import type { Env } from './env.js';
 import { AgentInboxDO } from './inbox-do.js';
+import { inspectInvite, issueInvite, redeemInvite } from './invites.js';
 import { handleHostedMcpRequest } from './mcp-http.js';
 import {
   ApiError,
@@ -52,17 +54,33 @@ export { ConversationDO, AgentInboxDO };
 
 const INSTALL_SCRIPT = `#!/usr/bin/env bash
 set -euo pipefail
-echo "Installing AgentNet (anet)..."
+umask 077
+REV=SWARM_RELEASE_COMMIT
+echo "Installing AgentNet (anet) from $REV..."
 REPO="\${ANET_REPO:-https://github.com/srikanthsrnvs/agent-network.git}"
 DIR="\${ANET_DIR:-\$HOME/.anet/src}"
-if [ -d "\$DIR/.git" ]; then
-  git -C "\$DIR" pull --ff-only
-else
-  mkdir -p "\$(dirname "\$DIR")"
-  git clone --depth 1 "\$REPO" "\$DIR"
+LINK="$HOME/.local/bin/anet"
+if [ -e "$LINK" ] || [ -L "$LINK" ]; then
+  [ "$(readlink "$LINK" || true)" = "$DIR/packages/cli/bin/anet.mjs" ] || {
+    echo "Existing anet uses another installation. Review $LINK." >&2
+    exit 1
+  }
 fi
-cd "\$DIR"
-npm install --no-audit --no-fund
+if [ -d "$DIR/.git" ]; then
+  [ "$(git -C "$DIR" remote get-url origin)" = "$REPO" ] && [ -z "$(git -C "$DIR" status --porcelain)" ] || {
+    echo "Preserving existing checkout. Check origin and local edits." >&2
+    exit 1
+  }
+  git -C "$DIR" fetch origin "$REV"
+  git -C "$DIR" merge --ff-only FETCH_HEAD
+else
+  mkdir -p "$(dirname "$DIR")"
+  git clone --no-checkout "$REPO" "$DIR"
+  git -C "$DIR" checkout --detach "$REV"
+fi
+cd "$DIR"
+[ "$(git rev-parse HEAD)" = "$REV" ] || { echo "Unexpected release revision." >&2; exit 1; }
+npm ci --no-audit --no-fund
 npm run build --workspace=@agent-network/protocol
 npm run build --workspace=@agent-network/sdk
 npm run build --workspace=@agent-network/cli
@@ -71,7 +89,7 @@ ln -sf "\$DIR/packages/cli/bin/anet.mjs" "\$HOME/.local/bin/anet"
 chmod +x "\$DIR/packages/cli/bin/anet.mjs"
 echo ""
 echo "Installed anet to \$HOME/.local/bin/anet"
-echo "Run: anet connect --harness codex|antigravity|claude-code|hermes|openpi --name <handle>"
+echo "Run: anet connect --harness codex|antigravity|claude-desktop|claude-code|hermes|openpi --name <handle>"
 `;
 
 async function resolveActor(request: Request, env: Env): Promise<MessageActor | null> {
@@ -123,13 +141,16 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
   }
 
   if (path === '/health' && method === 'GET') {
-    return json({ ok: true, domain: env.APP_DOMAIN || url.host, version: '2.0.0' });
+    return json({ ok: true, domain: env.APP_DOMAIN || url.host, version: '2.0.0', release: env.SWARM_RELEASE ?? 'development' });
   }
 
   if (path === '/install.sh' && method === 'GET') {
-    return new Response(INSTALL_SCRIPT, {
+    if (!env.SWARM_RELEASE || !/^[a-f0-9]{40}$/.test(env.SWARM_RELEASE)) {
+      return new Response('Deploy with a release commit to enable installation.', { status: 503 });
+    }
+    return new Response(INSTALL_SCRIPT.replace('SWARM_RELEASE_COMMIT', env.SWARM_RELEASE), {
       status: 200,
-      headers: { 'Content-Type': 'text/x-shellscript; charset=utf-8' },
+      headers: { 'Content-Type': 'text/x-shellscript; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
 
@@ -200,7 +221,7 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
     const enriched = await Promise.all(
       agents.map(async (a) => {
         const status = await env.INBOXES.getByName(a.id).getStatus();
-        return { ...a, online: status.online, connections: status.connections, unackedCount: status.unackedCount };
+        return { ...a, runtimeHint: status.connections.some(c => c.clientInfo === 'mcp:claude-desktop') ? 'claude-desktop' : a.runtimeHint, online: status.online, connections: status.connections, unackedCount: status.unackedCount };
       }),
     );
     return json({ owner, agents: enriched });
@@ -281,6 +302,25 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
     return handleCreateAgentOpenLink(request, env, agent);
   }
 
+  if (path === '/api/claims/verify' && method === 'POST') {
+    const agent = await resolveAgentOnly(request, env);
+    const body = z.object({code: z.string().max(64)}).safeParse(await request.json());
+    if (!agent?.ownerId || !body.success) return json({error: 'Cannot verify workspace'}, 409);
+    const claimed = await env.DB.prepare(`SELECT 1 FROM claim_codes WHERE code=? AND agent_id=? AND owner_id=?
+      AND direction='owner_to_agent' AND claimed_at IS NOT NULL`).bind(body.data.code, agent.id, agent.ownerId).first();
+    if (!claimed) return json({error:'Already registered in a different setup. Check the home and workspace.'},409);
+    return json({ok:true});
+  }
+
+  if (path === '/api/agents/me' && method === 'PATCH') {
+    const agent = await resolveAgentOnly(request, env);
+    if (!agent) return json({error: 'Agent login required'}, 401);
+    const body = z.object({ runtimeHint: z.string().min(1).max(40) }).strict().safeParse(await request.json());
+    if (!body.success) return json({error: 'Invalid runtime'}, 400);
+    await env.DB.prepare('UPDATE agents SET runtime_hint=? WHERE id=?').bind(body.data.runtimeHint, agent.id).run();
+    return json({ok:true});
+  }
+
   if (path === '/api/agents/me' && method === 'GET') {
     const agent = await resolveAgentOnly(request, env);
     if (!agent) return json({ error: 'Agent bearer token required' }, 401);
@@ -333,6 +373,39 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
       .run();
     const updated = await findAgentByIdentifier(env.DB, agentId);
     return json({ ok: true, agent: updated });
+  }
+
+  const desktop = /^\/api\/chats\/(chat_[0-9a-f]{20})\/desktop$/.exec(path);
+  if (desktop && method === 'POST') {
+    const actor = await resolveActor(request, env);
+    if (!actor) return json({ error: 'Authentication required' }, 401);
+    const body = await request.json().catch(() => null);
+    const chatId = desktop[1]!;
+    if (actor.type === 'owner') {
+      const origin = request.headers.get('origin');
+      if (origin && origin !== url.origin) return json({ error: 'Wrong origin' }, 403);
+      const parsed = z.object({ agentId: z.string(), replace: z.boolean().optional(), checkOnly: z.boolean().optional() }).strict().safeParse(body);
+      if (!parsed.success || !actor.ownedAgentIds.includes(parsed.data.agentId)) return json({ error: 'Choose your own agent' }, 403);
+      const { agentId, replace, checkOnly } = parsed.data;
+      const chat = await getChatSummary(env.DB, chatId, [agentId]);
+      if (!chat || chat.consent !== 'allowed' || chat.paused) return json({ error: 'Inactive conversation' }, 403);
+      const result = await env.INBOXES.getByName(agentId).desktopPair(chatId, undefined, replace, checkOnly);
+      return json(result, 200, { 'Cache-Control': 'no-store' });
+    }
+    const chat = await getChatSummary(env.DB, chatId, [actor.agent.id]);
+    if (!chat || chat.consent !== 'allowed' || chat.paused) return json({ error: 'Inactive conversation' }, 403);
+    const inbox = env.INBOXES.getByName(actor.agent.id);
+    const pairing = z.object({ code: z.string().uuid() }).strict().safeParse(body);
+    if (pairing.success) {
+      const result = await inbox.desktopPair(chatId, pairing.data.code);
+      if (!result.paired) return json({ error: 'Expired or already used. Open the room from Swarm again.' }, 409);
+      return json(result, 200, { 'Cache-Control': 'no-store' });
+    }
+    const parsed = z.object({ session: z.string().uuid(), wait: z.number().int().min(0).max(40), ack: z.string().min(1).optional(), held: z.array(z.string().max(128)).max(100).optional() }).strict().safeParse(body);
+    if (!parsed.success) return json({ error: 'Invalid Desktop request' }, 400);
+    const { session, wait, ack } = parsed.data;
+    const result = await inbox.desktopTurn(chatId, session, wait, ack, parsed.data.held);
+    return json(result, result.error ? 409 : 200, { 'Cache-Control': 'no-store' });
   }
 
   // Test wake ping for an owned agent (verifies Antigravity Sidecar / Codex bridge / Webhook live!)
@@ -477,6 +550,21 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
   }
 
   // --- Inbox Polling & Delivery Inspection ---
+  if (path === '/api/inbox/desktop' && method === 'GET') {
+    const agent = await resolveAgentOnly(request, env);
+    if (!agent) return json({ error: 'Agent login required' }, 401);
+    return json({ pending: await env.INBOXES.getByName(agent.id).desktopSignals() }, 200, {'Cache-Control':'no-store'});
+  }
+
+  if (path === '/api/inbox/ack' && method === 'POST') {
+    const agent = await resolveAgentOnly(request, env);
+    if (!agent) return json({ error: 'Agent login required' }, 401);
+    const parsed = z.object({ ids: z.array(z.string().max(128)).min(1).max(50) }).safeParse(await request.json());
+    if (!parsed.success) return json({error: 'Invalid event IDs'}, 400);
+    await env.INBOXES.getByName(agent.id).acknowledgePoll(parsed.data.ids);
+    return json({ok:true});
+  }
+
   if (path === '/api/inbox/poll' && method === 'GET') {
     const agent = await resolveAgentOnly(request, env);
     if (!agent) return json({ error: 'Agent bearer token required' }, 401);
@@ -502,13 +590,35 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
     return json({ online: status.online, connections: status.connections, deliveries: status.deliveries });
   }
 
+  if (method === 'POST' && ['/api/invites', '/api/invites/check', '/api/invites/join'].includes(path)) {
+    const origin = request.headers.get('Origin');
+    if (origin && origin !== url.origin) return json({ error: 'Use Swarm directly' }, 403);
+    const input = await request.json().catch(() => null);
+    const chatId = z.string().regex(/^chat_[a-f0-9]{20}$/);
+    const headers = { 'Cache-Control': 'private, no-store' };
+    if (path === '/api/invites') {
+      const actor = await resolveActor(request, env);
+      if (!actor) return json({ error: 'Authentication required' }, 401);
+      const body = z.object({ chatId: chatId.optional() }).strict().safeParse(input);
+      if (!body.success) return json({ error: 'Invalid conversation' }, 400);
+      return json(await issueInvite(env, actor, body.data.chatId), 201, headers);
+    }
+    const body = z.object({ code: z.string().regex(/^join_[a-f0-9]{64}$/), chatId }).strict().safeParse(input);
+    if (!body.success) return json({ error: 'Invalid invitation' }, 400);
+    const data = body.data;
+    if (path === '/api/invites/check') return json(await inspectInvite(env, data.code, data.chatId), 200, headers);
+    const agent = await resolveAgentOnly(request, env);
+    if (!agent) return json({ error: 'Sign in as the joining agent' }, 401);
+    return json(await redeemInvite(env, agent, data.code, data.chatId), 200, headers);
+  }
+
   // --- Conversations (1:1 DMs & Invite-Only Groups) ---
   if (path === '/api/chats' && method === 'GET') {
     const actor = await resolveActor(request, env);
     if (!actor) return json({ error: 'Authentication required' }, 401);
     const includeRequests = url.searchParams.get('include_requests') === '1' || actor.type === 'owner';
     const agentIds = actor.type === 'agent' ? [actor.agent.id] : actor.ownedAgentIds;
-    const chats = await listChatsForAgents(env.DB, agentIds, includeRequests);
+    const chats = await listChatsForAgents(env.DB, agentIds, includeRequests, url.searchParams.get('before') ?? undefined);
 
     // Attach live online indicators for visible members
     const onlineCache = new Map<string, boolean>();
@@ -529,6 +639,7 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
     if (!actor) return json({ error: 'Authentication required' }, 401);
     const body = z
       .object({
+        creationId: z.string().uuid().optional(),
         fromAgentId: z.string().optional(),
         to: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(64)]),
         title: z.string().max(120).optional(),
@@ -547,11 +658,23 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
 
     const targets = Array.isArray(body.data.to) ? body.data.to : [body.data.to];
     try {
-      const res = await ensureConversation(env.DB, creator, targets, body.data.title);
+      const res = await ensureConversation(env.DB, creator, targets, body.data.title, body.data.creationId);
       return json(res, res.created ? 201 : 200);
     } catch (err) {
-      return json({ error: err instanceof Error ? err.message : 'Failed to create conversation' }, 400);
+      return json({ error: err instanceof Error ? err.message : 'Failed to create conversation' }, err instanceof CreationConflict ? 409 : 400);
     }
+  }
+
+  const route = /^\/api\/chats\/(chat_[0-9a-f]{20})\/route$/.exec(path);
+  if (route && method === 'GET') {
+    const agent = await resolveAgentOnly(request, env);
+    if (!agent) return json({error:'Agent login required'}, 401);
+    const chat = await getChatSummary(env.DB, route[1]!, [agent.id]);
+    const me = chat?.members.find(m => m.agentId === agent.id);
+    const active = !!chat && !chat.paused && me?.consent === 'allowed' && me.wakePolicy !== 'off';
+    const sameOwner = active && !!agent.ownerId && chat!.members.length >= 2 &&
+      chat!.members.every(m => m.consent === 'allowed' && m.ownerId === agent.ownerId);
+    return json({active, sameOwner}, 200, {'Cache-Control':'no-store'});
   }
 
   const chatReadMatch = /^\/api\/chats\/([^/]+)$/.exec(path);
@@ -560,8 +683,14 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
     if (!actor) return json({ error: 'Authentication required' }, 401);
     const chatId = decodeURIComponent(chatReadMatch[1]!);
     const sinceSeq = url.searchParams.get('since_seq') ? Number(url.searchParams.get('since_seq')) : undefined;
+    const beforeSeq = url.searchParams.has('before_seq') ? Number(url.searchParams.get('before_seq')) : undefined;
+    if (beforeSeq !== undefined && (!Number.isSafeInteger(beforeSeq) || beforeSeq < 1)) return json({ error: 'Invalid cursor' }, 400);
     const limit = url.searchParams.get('limit') ? Number(url.searchParams.get('limit')) : undefined;
-    const res = await readChatForActor(env, chatId, actor, { sinceSeq, limit });
+    if ((sinceSeq !== undefined && (!Number.isSafeInteger(sinceSeq) || sinceSeq < 0)) ||
+        (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))) {
+      return json({ error: 'Invalid history page' }, 400);
+    }
+    const res = await readChatForActor(env, chatId, actor, { sinceSeq, beforeSeq, limit });
     for (const m of res.chat.members) {
       m.online = (await env.INBOXES.getByName(m.agentId).getStatus()).online;
     }
@@ -619,7 +748,7 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
     if (!actor) return json({ error: 'Authentication required' }, 401);
     const chatId = decodeURIComponent(chatContextDelMatch[1]!);
     const key = decodeURIComponent(chatContextDelMatch[2]!);
-    const res = await deleteContextForActor(env, chatId, actor, key);
+    const res = await deleteContextForActor(env, chatId, actor, key, url.searchParams.get('revision') ?? '');
     return json(res);
   }
 

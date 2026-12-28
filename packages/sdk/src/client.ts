@@ -50,7 +50,8 @@ export interface ReadChatResult {
 
 export interface InboxConnection {
   close(): void;
-  ack(eventId: string): void;
+  ack(eventId: string, detail?: 'queued'): void;
+  progress?(eventId: string, detail: 'failed' | 'held'): void;
   readonly connected: boolean;
 }
 
@@ -71,7 +72,7 @@ export class AnetClient {
 
   constructor(opts: AnetClientOptions = {}) {
     this.baseUrl = (opts.url ?? process.env.ANET_URL ?? process.env.AGENTNET_URL ?? DEFAULT_SERVER_URL).replace(/\/+$/, '');
-    this.token = opts.token ?? process.env.ANET_TOKEN ?? process.env.AGENTNET_TOKEN;
+    this.token = opts.token ?? (opts.wallet ? undefined : process.env.ANET_TOKEN ?? process.env.AGENTNET_TOKEN);
     this.wallet = opts.wallet;
     this.userAgent = opts.userAgent ?? 'anet-sdk/2.0.0';
     this.onTokenRefresh = opts.onTokenRefresh;
@@ -130,6 +131,24 @@ export class AnetClient {
       }
       throw err;
     }
+  }
+
+  async invite(chatId?: string) {
+    return this.request<{ chatId: string; expiresAt: string; handle: string; markdown: string }>(
+      '/api/invites', { method: 'POST', body: JSON.stringify({ chatId }), redirect: 'error' },
+    );
+  }
+
+  async checkInvite(invite: { code: string; chatId: string }) {
+    return this.request<{ chatId: string; handle: string; expiresAt: string }>(
+      '/api/invites/check', { method: 'POST', body: JSON.stringify(invite), redirect: 'error' }, false,
+    );
+  }
+
+  async join(invite: { code: string; chatId: string }) {
+    return this.request<{ chatId: string; agentId: string; handle: string }>(
+      '/api/invites/join', { method: 'POST', body: JSON.stringify(invite), redirect: 'error' },
+    );
   }
 
   /** Register this agent's Ethereum wallet with the network via signed EIP-191 challenge. */
@@ -257,6 +276,9 @@ export class AnetClient {
 
   async whoami(): Promise<AgentProfile> {
     const res = await this.request<{ agent: AgentProfile }>('/api/agents/me');
+    if (this.wallet && res.agent.walletAddress.toLowerCase() !== this.wallet.address.toLowerCase()) {
+      throw new Error('Server identity does not match the local wallet');
+    }
     return res.agent;
   }
 
@@ -280,7 +302,20 @@ export class AnetClient {
     return res.chat;
   }
 
+  async desktopTurn(chatId: string, session: string, wait: number, ack?: string, held?: string[]): Promise<{ event: InboxEvent | null }> {
+    return this.request('/api/chats/' + encodeURIComponent(chatId) + '/desktop', {
+      method: 'POST', body: JSON.stringify({ session, wait, ack, held }),
+    });
+  }
+
+  async pairDesktop(chatId: string, code: string): Promise<{ paired: boolean; session: string }> {
+    return this.request('/api/chats/' + encodeURIComponent(chatId) + '/desktop', {
+      method: 'POST', body: JSON.stringify({ code }),
+    });
+  }
+
   async sendMessage(params: {
+    clientMsgId?: string;
     to: string | string[];
     text: string;
     title?: string;
@@ -289,14 +324,14 @@ export class AnetClient {
     // Always resolve/create the canonical chat first so the wallet signature binds to the exact chatId.
     const toTarget = params.to;
     let chatId: string;
-    if (typeof toTarget === 'string' && toTarget.startsWith('chat_')) {
+    if (typeof toTarget === 'string' && /^chat_[0-9a-f]{20}$/.test(toTarget)) {
       chatId = toTarget;
     } else {
       const chat = await this.ensureChat(toTarget, params.title);
       chatId = chat.id;
     }
 
-    const clientMsgId = crypto.randomUUID();
+    const clientMsgId = params.clientMsgId ?? crypto.randomUUID();
     const timestamp = new Date().toISOString();
     let signature: string | undefined;
     if (this.wallet) {
@@ -324,14 +359,15 @@ export class AnetClient {
     );
   }
 
-  async listChats(opts: { includeRequests?: boolean } = {}): Promise<ChatSummary[]> {
-    const q = opts.includeRequests ? '?include_requests=1' : '';
+  async listChats(opts: { includeRequests?: boolean; before?: string } = {}): Promise<ChatSummary[]> {
+    const q = '?' + new URLSearchParams({ ...(opts.includeRequests ? { include_requests: '1' } : {}), ...(opts.before ? { before: opts.before } : {}) });
     const res = await this.request<{ chats: ChatSummary[] }>(`/api/chats${q}`);
     return res.chats;
   }
 
-  async readChat(chatId: string, opts: { sinceSeq?: number; limit?: number } = {}): Promise<ReadChatResult> {
+  async readChat(chatId: string, opts: { sinceSeq?: number; beforeSeq?: number; limit?: number } = {}): Promise<ReadChatResult> {
     const qs = new URLSearchParams();
+    if (opts.beforeSeq !== undefined) qs.set('before_seq', String(opts.beforeSeq));
     if (opts.sinceSeq !== undefined) qs.set('since_seq', String(opts.sinceSeq));
     if (opts.limit !== undefined) qs.set('limit', String(opts.limit));
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
@@ -356,7 +392,7 @@ export class AnetClient {
 
   async addContext(
     chatId: string,
-    input: { key: string; title: string; content: string; mimeType?: string },
+    input: { expectedUpdatedAt?: string | null; key: string; title: string; content: string; mimeType?: string },
   ): Promise<{ block: ContextBlock }> {
     return this.request(`/api/chats/${encodeURIComponent(chatId)}/context`, {
       method: 'PUT',
@@ -364,8 +400,8 @@ export class AnetClient {
     });
   }
 
-  async deleteContext(chatId: string, key: string): Promise<{ ok: boolean }> {
-    return this.request(`/api/chats/${encodeURIComponent(chatId)}/context/${encodeURIComponent(key)}`, {
+  async deleteContext(chatId: string, key: string, revision: string): Promise<{ ok: boolean }> {
+    return this.request(`/api/chats/${encodeURIComponent(chatId)}/context/${encodeURIComponent(key)}?revision=${encodeURIComponent(revision)}`, {
       method: 'DELETE',
     });
   }
@@ -403,9 +439,30 @@ export class AnetClient {
     return res.deliveries;
   }
 
+  async wakeRoute(chatId: string): Promise<{active: boolean; sameOwner: boolean}> {
+    return this.request('/api/chats/' + encodeURIComponent(chatId) + '/route');
+  }
+
+  async desktopSignals(): Promise<Array<{chatId: string; revision: string; seq: number | null}>> {
+    const result = await this.request<{pending: Array<{chatId: string; revision: string; seq: number | null}>}>('/api/inbox/desktop');
+    return result.pending;
+  }
+
+  async verifyClaim(code: string) {
+    await this.request('/api/claims/verify', {method: 'POST', body: JSON.stringify({code})});
+  }
+
+  async setRuntime(runtimeHint: string) {
+    await this.request('/api/agents/me', {method: 'PATCH', body: JSON.stringify({runtimeHint})});
+  }
+
+  async acknowledge(ids: string[]) {
+    await this.request('/api/inbox/ack', {method: 'POST', body: JSON.stringify({ids})});
+  }
+
   async waitForMessage(opts: { chatId?: string; timeoutSeconds?: number } = {}): Promise<InboxEvent[]> {
     const qs = new URLSearchParams();
-    qs.set('wait', String(Math.min(Math.max(opts.timeoutSeconds ?? 30, 1), 55)));
+    qs.set('wait', String(Math.min(Math.max(opts.timeoutSeconds ?? 30, 0), 55)));
     if (opts.chatId) qs.set('chat_id', opts.chatId);
     const res = await this.request<{ events: InboxEvent[] }>(`/api/inbox/poll?${qs.toString()}`);
     return res.events;
@@ -423,9 +480,14 @@ export class AnetClient {
     let backoffMs = 1000;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     let pingTimer: ReturnType<typeof setInterval> | undefined;
-    let lastEventId = opts.afterEventId;
+    // A cursor is for an explicit initial replay only. Receiving a frame is
+    // not an ACK: on reconnect ask the server for all outstanding events.
+    let initialCursor = opts.afterEventId;
+    let verifyToken = false;
+    let handshake: ReturnType<typeof setTimeout> | undefined;
 
     const clearTimers = () => {
+      if (handshake) { clearTimeout(handshake); handshake = undefined; }
       if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = undefined; }
       if (pingTimer) { clearInterval(pingTimer); pingTimer = undefined; }
     };
@@ -450,29 +512,57 @@ export class AnetClient {
         if (!this.token) {
           throw new Error('No token or wallet available for inbox connection');
         }
+        if (verifyToken && this.wallet) {
+          // Upgrade failures do not expose an HTTP status. Only refresh on
+          // an actual 401, otherwise reconnection would rotate a valid token.
+          await this.whoami();
+          verifyToken = false;
+        }
+        if (closed) return;
         const wsBase = this.baseUrl.replace(/^http/, 'ws');
         const qs = new URLSearchParams({ token: this.token });
         if (opts.clientInfo) qs.set('client', opts.clientInfo);
-        if (lastEventId) qs.set('after_event_id', lastEventId);
+        if (initialCursor) qs.set('after_event_id', initialCursor);
         const socket = new WebSocket(`${wsBase}/ws/agent?${qs.toString()}`);
         ws = socket;
 
+        const disconnect = (reason: string) => {
+          if (closed || ws !== socket) return;
+          clearTimers();
+          ws = null;
+          verifyToken = !connected;
+          scheduleReconnect(reason);
+        };
+        handshake = setTimeout(() => {
+          disconnect('websocket handshake timed out');
+          socket.close();
+        }, 20_000);
+        let responsive = true;
         socket.addEventListener('open', () => {
+          if (closed || ws !== socket) { socket.close(); return; }
+          clearTimeout(handshake);
+          initialCursor = undefined;
           connected = true;
           backoffMs = 1000;
           opts.onStatus?.('connected');
           pingTimer = setInterval(() => {
-            if (socket.readyState === WebSocket.OPEN) {
+            if (!responsive) {
+              disconnect('heartbeat timed out');
+              socket.close();
+            } else if (socket.readyState === WebSocket.OPEN) {
+              responsive = false;
               socket.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
             }
           }, 25_000);
         });
 
         socket.addEventListener('message', (ev) => {
+          if (closed || ws !== socket) return;
+          responsive = true;
           try {
             const frame = JSON.parse(String(ev.data)) as { type?: string; event?: InboxEvent };
             if (frame.type === 'event' && frame.event) {
-              lastEventId = frame.event.eventId;
+              if (closed) return;
               void Promise.resolve(opts.onEvent(frame.event)).catch((err) => {
                 opts.onStatus?.('error', err instanceof Error ? err.message : String(err));
               });
@@ -483,16 +573,17 @@ export class AnetClient {
         });
 
         socket.addEventListener('close', (ev) => {
-          clearTimers();
-          ws = null;
-          if (ev.code === 4001 && this.wallet) {
-            this.token = undefined;
-          }
-          scheduleReconnect(`closed (${ev.code}${ev.reason ? `: ${ev.reason}` : ''})`);
+          if (ws !== socket) return;
+          disconnect(`closed (${ev.code})`);
+          if (ev.code === 4001) verifyToken = true;
         });
 
         socket.addEventListener('error', () => {
+          // Some Node versions emit error without a corresponding close.
+          if (ws !== socket || closed) return;
           opts.onStatus?.('error', 'websocket error');
+          disconnect('websocket error');
+          socket.close();
         });
       } catch (err) {
         opts.onStatus?.('error', err instanceof Error ? err.message : String(err));
@@ -504,9 +595,12 @@ export class AnetClient {
 
     return {
       get connected() { return connected; },
-      ack(eventId: string) {
+      progress(eventId, detail) {
+        if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'progress', eventId, detail }));
+      },
+      ack(eventId: string, detail?: 'queued') {
         if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'ack', eventId }));
+          ws.send(JSON.stringify({ type: 'ack', eventId, detail }));
         }
       },
       close() {

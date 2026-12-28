@@ -575,9 +575,14 @@ export async function handleAgentAuthVerify(request: Request, env: Env): Promise
 
   const rawToken = `anet_${randomHex(32)}`;
   const tokenHash = await sha256Hex(rawToken);
-  await env.DB.prepare('UPDATE agents SET token_hash = ? WHERE wallet_address = ?')
-    .bind(tokenHash, address)
-    .run();
+  // A login creates a separate expiring session. Sibling MCP hosts, the
+  // bridge and CLI must not rotate one another's bearer on every request.
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM agent_sessions WHERE expires_at <= ?').bind(new Date().toISOString()),
+    env.DB.prepare(`INSERT INTO agent_sessions (token_hash, agent_id, expires_at)
+      SELECT ?,id,? FROM agents WHERE wallet_address=?`)
+      .bind(tokenHash, new Date(Date.now() + 30 * 86400000).toISOString(), address),
+  ]);
 
   const row = await env.DB.prepare(
     `SELECT a.*, o.display_name AS owner_name

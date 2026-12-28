@@ -1,6 +1,7 @@
 import { antigravityDriver } from './antigravity.js';
 import { codexDriver } from './codex.js';
-import { claudeCodeDriver, hermesDriver, webhookForwardDriver } from './other.js';
+import { claudeCodeDriver } from './claude-code.js';
+import { hermesDriver, webhookForwardDriver } from './other.js';
 import type { WakeDriver } from './types.js';
 
 export * from './types.js';
@@ -17,6 +18,8 @@ export function getWakeDriver(name: string): WakeDriver {
     case 'codex-desktop':
       return codexDriver;
     case 'claude':
+    case 'claude-desktop':
+      throw new Error('Claude Desktop runs its own Swarm connector. Use anet connect --harness claude-desktop, then reopen Claude.');
     case 'claude-code':
       return claudeCodeDriver;
     case 'hermes':

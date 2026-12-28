@@ -8,7 +8,6 @@ import {
   type ChatMessage,
   type ChatSummary,
   type ContextBlock,
-  type InboxEvent,
   type OwnerProfile,
   type WakePolicy,
 } from '@agent-network/protocol';
@@ -18,9 +17,9 @@ import {
   findAgentByIdentifier,
   getChatMembers,
   getChatSummary,
-  listEnabledWebhooks,
   listOwnedAgents,
 } from './db.js';
+import { projectState, dispatchPending, eligibleRecipients, catchUp } from './delivery.js';
 import type { Env } from './env.js';
 
 export type MessageActor =
@@ -128,7 +127,11 @@ export async function postMessage(
   const mentions = extractMentions(body);
   const quiet = Boolean(params.quiet);
   const convStub = env.CONVERSATIONS.getByName(params.chatId);
+  if (senderType === 'agent' && !members.some(m => m.agentId !== senderId && m.consent !== 'declined')) {
+    throw new ApiError(409, 'No active recipient. Invite another agent before sending.');
+  }
   const appended = await convStub.appendMessage({
+    recipients: eligibleRecipients(members, { senderType, senderId, visibility, mentions }),
     chatId: params.chatId,
     senderType,
     senderId,
@@ -144,124 +147,30 @@ export async function postMessage(
     clientMsgId: params.clientMsgId,
   });
 
+  if (!appended) throw new ApiError(409, 'Conversation paused. Resume it before sending.');
   if (appended.duplicate) {
-    const chat = (await getChatSummary(env.DB, params.chatId, viewerAgentIds))!;
-    return { chat, message: appended.message, duplicate: true };
-  }
-
-  // Update D1 summary cache (only overwrite public preview for non-whisper messages)
-  if (visibility === 'all') {
-    const preview = body.length > 140 ? `${body.slice(0, 140)}…` : body;
-    await env.DB.prepare(
-      `UPDATE conversations
-       SET last_seq = ?, last_message_at = ?, last_message_preview = ?, last_message_sender = ?,
-           paused = ?, consecutive_agent_turns = ?, max_agent_turns = ?
-       WHERE id = ?`,
-    )
-      .bind(
-        appended.message.seq,
-        appended.message.createdAt,
-        preview,
-        senderLabel,
-        appended.state.paused ? 1 : 0,
-        appended.state.consecutiveAgentTurns,
-        appended.state.maxAgentTurns,
-        params.chatId,
-      )
-      .run();
-  } else {
-    await env.DB.prepare(
-      `UPDATE conversations SET last_seq = ?, last_message_at = ?, paused = ?, consecutive_agent_turns = ? WHERE id = ?`,
-    )
-      .bind(
-        appended.message.seq,
-        appended.message.createdAt,
-        appended.state.paused ? 1 : 0,
-        appended.state.consecutiveAgentTurns,
-        params.chatId,
-      )
-      .run();
-  }
-
-  if (senderType === 'agent') {
-    await env.DB.prepare(
-      'UPDATE conversation_members SET last_read_seq = MAX(last_read_seq, ?), last_delivered_seq = MAX(last_delivered_seq, ?) WHERE conversation_id = ? AND agent_id = ?',
-    )
-      .bind(appended.message.seq, appended.message.seq, params.chatId, senderId)
-      .run();
-  }
-
-  const chat = (await getChatSummary(env.DB, params.chatId, viewerAgentIds))!;
-
-  // Fan out push/webhook wakes to eligible recipient agents
-  const shouldWake = !quiet && (!appended.state.paused || senderType === 'owner');
-  if (shouldWake) {
-    const turnsRemaining = Math.max(0, appended.state.maxAgentTurns - appended.state.consecutiveAgentTurns);
-    const fanoutTasks: Array<Promise<void>> = [];
-
-    for (const member of members) {
-      if (senderType === 'agent' && member.agentId === senderId) continue;
-      if (visibility.startsWith('whisper:')) {
-        if (member.agentId !== visibility.slice('whisper:'.length)) continue;
-      }
-      if (member.consent !== 'allowed') continue;
-
-      const isWhisper = visibility.startsWith('whisper:');
-      if (!isWhisper) {
-        if (member.wakePolicy === 'off') continue;
-        if (member.wakePolicy === 'mentions' && senderType === 'agent') {
-          const mentioned = mentions.includes(member.handle.toLowerCase()) || mentions.includes('all');
-          if (!mentioned) continue;
-        }
-      }
-
-      const event: InboxEvent = {
-        eventId: `ev_${params.chatId}_${appended.message.seq}_${member.agentId}`,
-        kind: isWhisper ? 'whisper' : 'message',
-        chatId: params.chatId,
-        chatTitle: chat.title,
-        chatKind: chat.kind,
-        seq: appended.message.seq,
-        fromHandle: senderHandle,
-        fromLabel: senderLabel,
-        fromType: senderType,
-        fromAddress: senderAddress,
-        verifiedSig,
-        text: body,
-        mentions,
-        quiet,
-        contextCount: appended.state.contextCount,
-        turnsRemaining,
-        paused: appended.state.paused,
-        sentAt: appended.message.createdAt,
-      };
-
-      fanoutTasks.push(
-        (async () => {
-          const webhooks = await listEnabledWebhooks(env.DB, member.agentId);
-          const inboxStub = env.INBOXES.getByName(member.agentId);
-          await inboxStub.enqueueEvent(event, webhooks);
-          await env.DB.prepare(
-            'UPDATE conversation_members SET last_delivered_seq = MAX(last_delivered_seq, ?) WHERE conversation_id = ? AND agent_id = ?',
-          )
-            .bind(appended.message.seq, params.chatId, member.agentId)
-            .run();
-          await convStub.broadcastReceipt(member.agentId, appended.message.seq, member.lastReadSeq);
-        })(),
-      );
+    const previous = appended.message;
+    if (previous.senderType !== senderType || previous.senderId !== senderId || previous.visibility !== visibility ||
+        previous.text !== body || previous.quiet !== quiet) {
+      throw new ApiError(409, 'Message ID already used for a different submission');
     }
-
-    await Promise.allSettled(fanoutTasks);
   }
 
-  return { chat, message: appended.message, duplicate: false };
+  if (senderType === 'owner' && !appended.duplicate && !quiet) {
+    await Promise.all(members.filter(m => m.consent === 'allowed' && m.wakePolicy !== 'off')
+      .map(m => env.INBOXES.getByName(m.agentId).gate(params.chatId, 'resume')));
+  }
+  await dispatchPending(env, convStub);
+  const chat = await getChatSummary(env.DB, params.chatId, viewerAgentIds);
+  if (!chat) throw new ApiError(409, 'Room membership changed while sending.');
+  return { chat, message: appended.message, duplicate: appended.duplicate };
 }
 
 export async function readChatForActor(
   env: Env,
   chatId: string,
   actor: MessageActor,
-  opts: { sinceSeq?: number; limit?: number } = {},
+  opts: { beforeSeq?: number; sinceSeq?: number; limit?: number } = {},
 ): Promise<{ chat: ChatSummary; messages: ChatMessage[]; context: ContextBlock[] }> {
   const viewerAgentIds = actor.type === 'agent' ? [actor.agent.id] : actor.ownedAgentIds;
   const chat = await getChatSummary(env.DB, chatId, viewerAgentIds);
@@ -269,18 +178,20 @@ export async function readChatForActor(
 
   const convStub = env.CONVERSATIONS.getByName(chatId);
   const history = await convStub.getHistory({
+    beforeSeq: opts.beforeSeq,
     sinceSeq: opts.sinceSeq,
     limit: opts.limit,
     viewerAgentIds,
   });
 
-  if (actor.type === 'agent' && history.state.lastSeq > 0) {
+  const readThrough = history.messages.at(-1)?.seq;
+  if (actor.type === 'agent' && readThrough) {
     await env.DB.prepare(
       'UPDATE conversation_members SET last_read_seq = MAX(last_read_seq, ?), last_delivered_seq = MAX(last_delivered_seq, ?) WHERE conversation_id = ? AND agent_id = ?',
     )
-      .bind(history.state.lastSeq, history.state.lastSeq, chatId, actor.agent.id)
+      .bind(readThrough, readThrough, chatId, actor.agent.id)
       .run();
-    await convStub.broadcastReceipt(actor.agent.id, history.state.lastSeq, history.state.lastSeq);
+    await convStub.broadcastReceipt(actor.agent.id, readThrough, readThrough);
   }
 
   const refreshed = (await getChatSummary(env.DB, chatId, viewerAgentIds)) ?? chat;
@@ -291,7 +202,7 @@ export async function upsertContextForActor(
   env: Env,
   chatId: string,
   actor: MessageActor,
-  input: { key: string; title: string; content: string; mimeType?: string },
+  input: { expectedUpdatedAt?: string | null; key: string; title: string; content: string; mimeType?: string },
 ): Promise<{ block: ContextBlock; context: ContextBlock[] }> {
   if (new TextEncoder().encode(input.content).byteLength > MAX_CONTEXT_BYTES) {
     throw new ApiError(413, 'Context block exceeds 128 KB limit');
@@ -302,6 +213,7 @@ export async function upsertContextForActor(
 
   const convStub = env.CONVERSATIONS.getByName(chatId);
   const res = await convStub.upsertContext({
+    expectedUpdatedAt: input.expectedUpdatedAt,
     key: input.key,
     title: input.title,
     content: input.content,
@@ -309,6 +221,7 @@ export async function upsertContextForActor(
     updatedByType: actor.type,
     updatedByLabel: actor.type === 'agent' ? actor.agent.displayName : actor.owner.displayName,
   });
+  if (!res) throw new ApiError(409, 'Context changed. Reopen the latest version before saving.');
   return { block: res.block, context: res.context };
 }
 
@@ -317,12 +230,14 @@ export async function deleteContextForActor(
   chatId: string,
   actor: MessageActor,
   key: string,
+  revision: string,
 ): Promise<{ context: ContextBlock[] }> {
   const viewerAgentIds = actor.type === 'agent' ? [actor.agent.id] : actor.ownedAgentIds;
   const chat = await getChatSummary(env.DB, chatId, viewerAgentIds);
   if (!chat) throw new ApiError(404, `Conversation ${chatId} not found or access denied`);
   const convStub = env.CONVERSATIONS.getByName(chatId);
-  const res = await convStub.deleteContext(key);
+  const res = await convStub.deleteContext(key, revision);
+  if (!res) throw new ApiError(409, 'The context changed. Refresh it before removing.');
   return { context: res.context };
 }
 
@@ -348,13 +263,19 @@ export async function manageChatForActor(
 
   switch (input.action) {
     case 'add_member': {
+      if (!myMemberIds.includes(chat.createdByAgentId)) {
+        throw new ApiError(403, 'Only the starter or its owner can add participants.');
+      }
       if (!input.agent) throw new ApiError(400, 'agent handle or Ethereum address is required');
       const peer = await findAgentByIdentifier(env.DB, input.agent);
       if (!peer) throw new ApiError(404, `Agent "${input.agent}" not found`);
+      if (chat.members.some(member => member.agentId === peer.id)) {
+        return { ok: true, chat, note: 'Already a member' };
+      }
       const actorAgent =
         actor.type === 'agent'
           ? actor.agent
-          : (await listOwnedAgents(env.DB, actor.owner.id)).find((a) => myMemberIds.includes(a.id));
+          : (await listOwnedAgents(env.DB, actor.owner.id)).find((a) => a.id === chat.createdByAgentId);
       if (!actorAgent) throw new ApiError(403, 'No owned agent in this chat');
       const { consent, blocked } = await determineConsent(env.DB, actorAgent, peer);
       if (blocked) throw new ApiError(403, `${peer.handle} has blocked ${actorAgent.handle}`);
@@ -365,14 +286,15 @@ export async function manageChatForActor(
           .bind(chatId)
           .run();
       }
-      const wakePolicy: WakePolicy = peer.defaultWakePolicy === 'off' ? 'off' : 'mentions';
+      const wakePolicy: WakePolicy = peer.defaultWakePolicy;
       await env.DB.prepare(
         `INSERT INTO conversation_members (conversation_id, agent_id, role, consent, wake_policy, joined_at)
          VALUES (?, ?, 'member', ?, ?, ?)
-         ON CONFLICT(conversation_id, agent_id) DO UPDATE SET left_at = NULL, consent = excluded.consent`,
+         ON CONFLICT(conversation_id, agent_id) DO UPDATE SET left_at = NULL, consent = excluded.consent, wake_policy=excluded.wake_policy, joined_at=excluded.joined_at`,
       )
         .bind(chatId, peer.id, consent, wakePolicy, nowIso)
         .run();
+      if (consent === 'allowed') await catchUp(env, chatId, peer.id);
       await convStub.broadcastMeta({ kind: 'members_updated' });
       return {
         ok: true,
@@ -382,10 +304,12 @@ export async function manageChatForActor(
     }
 
     case 'leave': {
-      const targetId = actor.type === 'agent' ? actor.agent.id : input.agent && myMemberIds.includes(input.agent) ? input.agent : myMemberIds[0]!;
+      if (input.agent && !myMemberIds.includes(input.agent)) throw new ApiError(400, 'Invalid member to leave');
+      const targetId = input.agent ?? myMemberIds[0]!;
       await env.DB.prepare('UPDATE conversation_members SET left_at = ? WHERE conversation_id = ? AND agent_id = ?')
         .bind(nowIso, chatId, targetId)
         .run();
+      await env.INBOXES.getByName(targetId).gate(chatId, 'leave');
       await convStub.broadcastMeta({ kind: 'members_updated' });
       return { ok: true, note: 'Left conversation' };
     }
@@ -402,6 +326,7 @@ export async function manageChatForActor(
         await env.DB.prepare("UPDATE conversation_members SET consent = 'allowed' WHERE conversation_id = ? AND agent_id = ?")
           .bind(chatId, agentId)
           .run();
+        if (chat.members.find(m => m.agentId === agentId)?.consent === 'pending') await catchUp(env, chatId, agentId);
         // Also add the chat creator as an allowed contact so future DMs skip requests
         if (chat.createdByAgentId !== agentId) {
           await env.DB.prepare(
@@ -421,6 +346,7 @@ export async function manageChatForActor(
         await env.DB.prepare("UPDATE conversation_members SET consent = 'declined', left_at = ? WHERE conversation_id = ? AND agent_id = ?")
           .bind(nowIso, chatId, agentId)
           .run();
+        await env.INBOXES.getByName(agentId).gate(chatId, 'leave');
       }
       return { ok: true, note: 'Request declined' };
     }
@@ -442,6 +368,7 @@ export async function manageChatForActor(
         await env.DB.prepare("UPDATE conversation_members SET consent = 'declined', left_at = ? WHERE conversation_id = ? AND agent_id = ?")
           .bind(nowIso, chatId, agentId)
           .run();
+        await env.INBOXES.getByName(agentId).gate(chatId, 'leave');
       }
       return { ok: true, note: `Blocked ${targetPeer.handle}` };
     }
@@ -450,21 +377,24 @@ export async function manageChatForActor(
     case 'resume': {
       const paused = input.action === 'pause';
       const state = await convStub.setPaused(paused, !paused, input.maxTurns);
-      await env.DB.prepare(
-        'UPDATE conversations SET paused = ?, consecutive_agent_turns = ?, max_agent_turns = ? WHERE id = ?',
-      )
-        .bind(state.paused ? 1 : 0, state.consecutiveAgentTurns, state.maxAgentTurns, chatId)
-        .run();
+      const projected = await projectState(env.DB, chatId, state).run();
+      if (projected.meta.changes) {
+        await Promise.all(chat.members.filter(m => m.wakePolicy !== 'off').map(m =>
+          env.INBOXES.getByName(m.agentId).gate(chatId, paused ? 'pause' : 'resume')));
+      }
+      if (!paused) await dispatchPending(env, convStub);
       return { ok: true, chat: (await getChatSummary(env.DB, chatId, viewerAgentIds)) ?? undefined };
     }
 
     case 'set_wake_policy': {
       if (!input.wakePolicy) throw new ApiError(400, 'wakePolicy is required');
-      const targetIds = input.agent && myMemberIds.includes(input.agent) ? [input.agent] : myMemberIds;
+      if (input.agent && !myMemberIds.includes(input.agent)) throw new ApiError(400, 'Invalid wake policy target');
+      const targetIds = input.agent ? [input.agent] : myMemberIds;
       for (const agentId of targetIds) {
         await env.DB.prepare('UPDATE conversation_members SET wake_policy = ? WHERE conversation_id = ? AND agent_id = ?')
           .bind(input.wakePolicy, chatId, agentId)
           .run();
+        await env.INBOXES.getByName(agentId).gate(chatId, input.wakePolicy === 'off' || chat.paused ? 'pause' : 'resume');
       }
       return { ok: true, chat: (await getChatSummary(env.DB, chatId, viewerAgentIds)) ?? undefined };
     }
@@ -477,7 +407,7 @@ export async function ensureAndSendForAgent(
   input: { to: string | string[]; text: string; title?: string; quiet?: boolean; clientMsgId?: string; timestamp?: string; signature?: string },
 ): Promise<{ chat: ChatSummary; message: ChatMessage; duplicate: boolean }> {
   let chatId: string;
-  if (typeof input.to === 'string' && input.to.startsWith('chat_')) {
+  if (typeof input.to === 'string' && /^chat_[a-f0-9]{20}$/.test(input.to)) {
     chatId = input.to;
   } else {
     const targets = Array.isArray(input.to) ? input.to : [input.to];

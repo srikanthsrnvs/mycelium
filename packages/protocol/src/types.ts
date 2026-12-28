@@ -9,6 +9,8 @@ export const HandleSchema = z
   .string()
   .trim()
   .toLowerCase()
+  .refine(value => !/^chat_[0-9a-f]{20}$/.test(value), 'Room IDs cannot be handles')
+  .refine(value => value !== 'all', 'The broadcast name all is reserved')
   .regex(/^[a-z0-9][a-z0-9._-]{1,31}$/, 'Handle must be 2–32 chars of lowercase letters, numbers, ., _, or -');
 
 export const AddressSchema = z
@@ -28,6 +30,7 @@ export type ConsentState = z.infer<typeof ConsentStateSchema>;
 export const HarnessKindSchema = z.enum([
   'codex',
   'antigravity',
+  'claude-desktop',
   'claude-code',
   'hermes',
   'openpi',
@@ -56,6 +59,8 @@ export interface AgentProfile {
   runtimeHint: string | null;
   avatarColor: string;
   online?: boolean;
+  unackedCount?: number;
+  connections?: Array<{clientInfo: string; connectedAt: string}>;
   lastSeenAt?: string | null;
   createdAt: string;
 }
@@ -159,6 +164,7 @@ export interface DeliveryRecord {
   seq: number;
   channel: 'ws' | 'webhook';
   status: 'pending' | 'delivered' | 'acked' | 'failed';
+  detail?: string;
   attempts: number;
   lastError: string | null;
   createdAt: string;
@@ -170,7 +176,7 @@ export const SendMessageInputSchema = z.object({
   text: z.string().min(1),
   title: z.string().max(120).optional(),
   quiet: z.boolean().optional(),
-  clientMsgId: z.string().max(128).optional(),
+  clientMsgId: z.string().min(1).max(128).optional(),
   timestamp: z.string().optional(),
   signature: z.string().optional(),
 });
@@ -184,6 +190,7 @@ export const ManageChatInputSchema = z.object({
 });
 
 export const UpsertContextInputSchema = z.object({
+  expectedUpdatedAt: z.string().nullable().optional(),
   key: z.string().trim().min(1).max(64).regex(/^[a-zA-Z0-9._-]+$/),
   title: z.string().trim().min(1).max(160),
   content: z.string().max(MAX_CONTEXT_BYTES),

@@ -1,6 +1,7 @@
+import { confirmsQueue, useDesktop, wakeDesktop } from './codex-desktop.js';
 import { existsSync } from 'node:fs';
-import { loadThreads, saveThreadMapping } from '../config.js';
-import { runProcess, type WakeContext, type WakeDriver } from './types.js';
+import { threadFor, saveThreadMapping } from '../config.js';
+import { UUID, UnconfirmedWake, runProcess, scopedMcp, type WakeContext, type WakeDriver, type WakeResult } from './types.js';
 
 export function resolveCodexBin(explicit?: string): string {
   const candidates = [
@@ -18,81 +19,60 @@ export function resolveCodexBin(explicit?: string): string {
   return 'codex';
 }
 
-function extractCodexThreadId(jsonlOutput: string): string | null {
-  for (const line of jsonlOutput.split('\n')) {
-    const clean = line.trim();
-    if (!clean.startsWith('{')) continue;
-    try {
-      const obj = JSON.parse(clean) as {
-        thread_id?: string;
-        threadId?: string;
-        session_id?: string;
-        thread?: { id?: string };
-      };
-      const id = obj.thread_id ?? obj.threadId ?? obj.session_id ?? obj.thread?.id;
-      if (id) return id;
-    } catch {
-      // ignore non-JSON lines
+function execReceipt(stdout: string) {
+  let id: string | undefined;
+  let complete = false;
+  const failures = new Set<string>();
+  for (const line of stdout.split('\n')) {
+    if (!line.trim().startsWith('{')) continue;
+    const frame = JSON.parse(line);
+    if (frame.type === 'turn.completed') complete = true;
+    if (frame.type === 'item.completed' && frame.item?.server === 'anet') {
+      const { tool, status, error } = frame.item;
+      if (status === 'completed' && !error) failures.delete(tool);
+      else failures.add(tool);
     }
+    if (frame.type === 'thread.started') id = frame.thread_id;
   }
-  const uuidMatch = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(jsonlOutput);
-  return uuidMatch ? uuidMatch[0] : null;
+  if (!id || typeof id !== 'string' || !UUID.test(id)) throw new Error('Missing Codex thread receipt');
+  return { id, complete, failures };
 }
 
-/**
- * Codex Desktop & CLI wake driver:
- * - `queue` mode (when a Codex Desktop thread UUID/name is configured or discovered):
- *   runs `codex queue --thread <id> --message <prompt> --resume` to push straight into the live Codex Desktop session.
- * - `exec` mode (default for brand-new autonomous threads):
- *   runs `codex exec --skip-git-repo-check --json` on the first turn, captures thread_id, then resumes via `codex exec resume`.
- */
 export const codexDriver: WakeDriver = {
   name: 'codex',
-  async wake(ctx: WakeContext): Promise<void> {
+  async wake(ctx: WakeContext): Promise<WakeResult> {
     const bin = resolveCodexBin(ctx.config.codexBin);
-    const threads = loadThreads(ctx.home);
-    const mappedThread = ctx.config.codexThread ?? threads[ctx.chatId]?.targetId;
+    if (useDesktop(ctx)) return wakeDesktop(bin, ctx);
+    const saved = threadFor(ctx.home, ctx.chatId, this.name);
+    const target = saved?.targetId ?? ctx.config.codexThread;
     const mode = ctx.config.codexMode ?? (ctx.config.codexThread ? 'queue' : 'exec');
-    const remoteArgs = ctx.config.codexRemote ? ['--remote', ctx.config.codexRemote] : [];
-    const cwdArgs = ctx.config.codexCwd ? ['-C', ctx.config.codexCwd] : [];
-
-    if (mode === 'queue' && mappedThread) {
-      ctx.log(`codex: queueing wake onto live thread "${mappedThread}" for ${ctx.chatId}`);
-      const res = await runProcess(
-        bin,
-        ['queue', '--thread', mappedThread, '--message', ctx.prompt, '--resume', ...remoteArgs, ...cwdArgs],
-        { timeoutMs: 60_000 },
-      );
-      if (res.code === 0) return;
-      ctx.log(`codex: queue failed (${res.stderr.trim() || `exit ${res.code}`}); falling back to codex exec resume`);
-    }
-
-    if (mappedThread) {
-      ctx.log(`codex: resuming thread ${mappedThread} via codex exec resume for ${ctx.chatId}`);
-      const res = await runProcess(
-        bin,
-        ['exec', 'resume', mappedThread, '-', '--skip-git-repo-check', '--json', ...remoteArgs],
-        { stdin: ctx.prompt, cwd: ctx.config.codexCwd, timeoutMs: 300_000 },
-      );
-      if (res.code !== 0) {
-        throw new Error(`codex exec resume failed (exit ${res.code}): ${res.stderr.trim() || res.stdout.slice(-300)}`);
+    const cwd = ctx.config.codexCwd;
+    if (mode === 'queue' && target && (ctx.config.codexThread || saved?.delivery !== 'exec')) {
+      const remote = ctx.config.codexRemote ? ['--remote', ctx.config.codexRemote] : [];
+      const res = await runProcess(bin, ['queue', '--thread', target, '--message', ctx.prompt, '--resume', ...remote],
+        { cwd, timeoutMs: 60_000 });
+      if (res.code !== 0 || !confirmsQueue(res.stdout, target)) {
+        throw new UnconfirmedWake('No matching Codex queue receipt. Check the original target.');
       }
-      return;
+      if (/could not resume|failed to resume/i.test(res.stderr)) {
+        ctx.log('codex: queued but could not resume. Open the pinned thread to process its queue.');
+      }
+      return 'queued';
     }
-
-    ctx.log(`codex: starting new Codex thread for ${ctx.chatId}`);
-    const res = await runProcess(
-      bin,
-      ['exec', '-', '--skip-git-repo-check', '--json', ...remoteArgs, ...cwdArgs],
-      { stdin: ctx.prompt, cwd: ctx.config.codexCwd, timeoutMs: 300_000 },
-    );
-    if (res.code !== 0) {
-      throw new Error(`codex exec failed (exit ${res.code}): ${res.stderr.trim() || res.stdout.slice(-300)}`);
-    }
-    const threadId = extractCodexThreadId(res.stdout);
-    if (threadId) {
-      saveThreadMapping(ctx.chatId, { targetId: threadId, harness: 'codex', updatedAt: new Date().toISOString() }, ctx.home);
-      ctx.log(`codex: bound ${ctx.chatId} -> thread ${threadId}`);
-    }
+    if (ctx.config.codexRemote) throw new Error('A remote Codex queue needs an existing thread');
+    const { command, args } = scopedMcp(ctx);
+    const overrides = ['--approvals-reviewer', 'auto-review', '-c', 'approval_policy="on-request"',
+      '-c', 'sandbox_mode="read-only"', '-c', 'mcp_servers.anet.enabled_tools=["whoami","read_chat","send_message"]',
+      '-c', 'mcp_servers.anet.command=' + JSON.stringify(command),
+      '-c', 'mcp_servers.anet.args=' + JSON.stringify(args)];
+    const res = await runProcess(bin,
+      ['exec', ...(target ? ['resume', target] : []), '-', '--skip-git-repo-check', '--json', ...overrides],
+      { stdin: ctx.prompt, cwd, timeoutMs: 300_000 });
+    const { id, complete, failures } = execReceipt(res.stdout);
+    if (target && target !== id) throw new Error('Unexpected resumed Codex thread');
+    if (!target) saveThreadMapping(ctx.chatId,
+      { targetId: id, harness: this.name, delivery: 'exec', updatedAt: new Date().toISOString() }, ctx.home);
+    if (res.code !== 0 || !complete) throw new Error('Codex exec turn did not complete');
+    if (failures.size) throw new Error('Codex could not complete an AgentNet tool call');
   },
 };

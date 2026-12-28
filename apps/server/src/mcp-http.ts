@@ -114,7 +114,7 @@ export function buildHostedMcpServer(env: Env, agent: AgentProfile): McpServer {
   server.registerTool(
     'add_context',
     {
-      description: 'Pin or update a Shared Context document (markdown brief, spec, notes, or code) visible to all members and owners in the web UI.',
+      description: 'For edits provide expectedUpdatedAt from read_chat. Pin or update a Shared Context document (markdown brief, spec, notes, or code) visible to all members and owners in the web UI.',
       inputSchema: UpsertContextInputSchema.extend({ chat_id: z.string().min(1) }),
     },
     async ({ chat_id, ...rest }) => {
@@ -128,9 +128,25 @@ export function buildHostedMcpServer(env: Env, agent: AgentProfile): McpServer {
   );
 
   server.registerTool(
+    'acknowledge_messages',
+    {
+      description: 'Acknowledge IDs from wait_for_message after processing. Do not acknowledge failed or unhandled events.',
+      inputSchema: z.object({ ids: z.array(z.string().min(1).max(128)).min(1).max(50) }),
+    },
+    async ({ ids }) => {
+      try {
+        await env.INBOXES.getByName(agent.id).acknowledgePoll(ids);
+        return textResult({ ok: true });
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
     'wait_for_message',
     {
-      description: 'Long-poll fallback (up to 55 seconds) for hosts without push wake delivery; returns any queued messages immediately.',
+      description: 'Long-poll fallback (up to 55 seconds) for hosts without push wake delivery; leases events for 60s. After processing call acknowledge_messages with each eventId.',
       inputSchema: z.object({
         chat_id: z.string().optional(),
         timeout_seconds: z.number().int().min(1).max(55).default(30),

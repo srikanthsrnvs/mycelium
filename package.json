@@ -14,7 +14,8 @@
     "dev:server": "npm run dev --workspace=@agent-network/server",
     "dev:web": "npm run dev --workspace=@agent-network/web",
     "deploy": "npm run build --workspace=@agent-network/web && npm run deploy --workspace=@agent-network/server",
-    "cli": "node packages/cli/bin/anet.mjs"
+    "cli": "node packages/cli/bin/anet.mjs",
+    "pretest": "tsc -b packages/cli"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

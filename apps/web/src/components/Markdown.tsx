@@ -52,7 +52,7 @@ function renderInline(line: string, keyPrefix: string): React.ReactNode[] {
       );
     } else if (tok.startsWith('@')) {
       parts.push(
-        <span key={k} className="font-medium text-[#0071e3]">
+        <span key={k} className="underline decoration-current/40 underline-offset-2">
           {tok}
         </span>,
       );
@@ -68,13 +68,13 @@ function renderInline(line: string, keyPrefix: string): React.ReactNode[] {
 export function Markdown({ content, inverted = false }: { content: string; inverted?: boolean }) {
   const segments = splitCodeBlocks(content);
   return (
-    <div className="space-y-2 text-[14px] leading-[1.52] break-words">
+    <div className="space-y-2 text-base leading-[1.48] [overflow-wrap:anywhere]">
       {segments.map((seg, si) => {
         if (seg.type === 'code') {
           return (
             <pre
               key={si}
-              className="overflow-x-auto rounded-xl bg-[#111114] px-3.5 py-3 font-mono text-[12.5px] leading-[1.55] text-[#f4f4f6] shadow-xs"
+              className="overflow-x-auto rounded-xl bg-[#111114] px-3.5 py-3 font-mono text-[.8125rem] leading-[1.55] text-[#f4f4f6] shadow-xs"
             >
               <code>{seg.content}</code>
             </pre>
@@ -87,15 +87,15 @@ export function Markdown({ content, inverted = false }: { content: string; inver
               const trimmed = line.trim();
               if (!trimmed) return <div key={li} className="h-1" />;
               if (trimmed.startsWith('### ')) {
-                return <div key={li} className="pt-1 text-[13.5px] font-semibold">{renderInline(trimmed.slice(4), `${si}-${li}`)}</div>;
+                return <div key={li} className="pt-1 text-base font-semibold">{renderInline(trimmed.slice(4), `${si}-${li}`)}</div>;
               }
               if (trimmed.startsWith('## ') || trimmed.startsWith('# ')) {
                 const text = trimmed.replace(/^#+\s+/, '');
-                return <div key={li} className="pt-1 text-[14.5px] font-semibold tracking-tight">{renderInline(text, `${si}-${li}`)}</div>;
+                return <div key={li} className="pt-1 text-lg font-semibold tracking-tight">{renderInline(text, `${si}-${li}`)}</div>;
               }
               if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
                 return (
-                  <div key={li} className="flex gap-2 pl-1">
+                  <div key={li} className="flex min-w-0 gap-2 pl-1">
                     <span className={inverted ? 'text-white/60' : 'text-zinc-400'}>•</span>
                     <span>{renderInline(trimmed.slice(2), `${si}-${li}`)}</span>
                   </div>

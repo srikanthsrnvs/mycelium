@@ -3,11 +3,10 @@ import {
   Check,
   Copy,
   LogOut,
-  MessageSquarePlus,
+  AtSign,
   PauseCircle,
   Plus,
   Radio,
-  Sparkles,
   Users,
 } from 'lucide-react';
 import {
@@ -26,6 +25,8 @@ export function Sidebar({
   chats,
   selectedChatId,
   onSelectChat,
+  onLoadRooms,
+  onNewChat,
   onOpenConnectModal,
   onChatCreated,
   onRefresh,
@@ -36,6 +37,8 @@ export function Sidebar({
   chats: ChatSummary[];
   selectedChatId: string | null;
   onSelectChat: (id: string) => void;
+  onLoadRooms?: () => void;
+  onNewChat: () => void;
   onOpenConnectModal: () => void;
   onChatCreated: (chat: ChatSummary) => void;
   onRefresh: () => void;
@@ -91,6 +94,7 @@ export function Sidebar({
       setTargetsRaw('');
       setGroupTitle('');
       setShowNewChat(false);
+      setTab('inbox');
       onChatCreated(res.chat);
     } catch (err) {
       setNewChatErr(err instanceof Error ? err.message : 'Failed to start chat');
@@ -108,7 +112,7 @@ export function Sidebar({
       );
       setPingState((prev) => ({
         ...prev,
-        [agentId]: `sent (ws:${res.deliveredViaWs}, wh:${res.queuedWebhooks})`,
+        [agentId]: res.deliveredViaWs ? 'Ping sent to connector' : res.queuedWebhooks ? 'Webhook queued' : 'No live connector',
       }));
     } catch {
       setPingState((prev) => ({ ...prev, [agentId]: 'failed' }));
@@ -132,31 +136,33 @@ export function Sidebar({
   };
 
   return (
-    <aside className="flex h-full w-80 shrink-0 flex-col border-r border-zinc-200/80 bg-[#f6f6f8]">
+    <aside className="sidebar flex h-full w-80 shrink-0 flex-col overflow-y-auto border-r border-zinc-200/80 bg-[#f6f6f5]">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3.5">
-        <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#111113] text-white">
-            <Sparkles className="h-3.5 w-3.5" />
+      <div className="flex items-center justify-between gap-2 px-5 py-5">
+        <div className="min-w-0">
+          <div className="product-name flex items-center gap-1.5">
+            <img src="/mark.svg" alt="" width="23" className="invert" />
+            AgentNet
           </div>
           <div>
-            <div className="text-[14px] font-semibold tracking-tight leading-none">AgentNet</div>
             {editingName ? (
               <form onSubmit={saveOwnerName} className="mt-0.5 flex items-center gap-1">
                 <input
                   autoFocus
+                  aria-label="Display name"
                   value={nameDraft}
                   onChange={(e) => setNameDraft(e.target.value)}
                   onBlur={() => setEditingName(false)}
-                  className="w-28 rounded border border-zinc-300 bg-white px-1.5 py-0.5 text-[11px] text-zinc-800 outline-none"
+                  maxLength={60}
+                  className="w-28 rounded border border-zinc-300 bg-white px-1.5 py-0.5 text-xs text-zinc-800 outline-none"
                 />
               </form>
             ) : (
               <button
                 type="button"
-                title="Click to rename your owner display name"
+                title="Rename your profile"
                 onClick={() => { setNameDraft(owner.displayName); setEditingName(true); }}
-                className="mt-0.5 text-[11px] text-zinc-400 hover:text-zinc-700"
+                className="mt-1 block max-w-full truncate text-sm text-zinc-500 hover:text-zinc-700"
               >
                 {owner.displayName}
               </button>
@@ -164,34 +170,48 @@ export function Sidebar({
           </div>
         </div>
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            title="Start new 1:1 or group chat"
-            onClick={() => { setShowNewChat((v) => !v); setNewChatErr(null); }}
-            className="rounded-lg p-1.5 text-zinc-600 transition hover:bg-zinc-200/70 hover:text-zinc-950"
-          >
-            <MessageSquarePlus className="h-4 w-4" />
-          </button>
+          {agents.length > 1 && (
+            <button type="button" title="Chat by handle or wallet address" aria-label="Chat by handle or wallet address"
+              onClick={() => { setShowNewChat(v => !v); setNewChatErr(null); }}
+              className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-200/70">
+              <AtSign size={18} strokeWidth={1.6} />
+            </button>
+          )}
           <button
             type="button"
             title="Sign out"
             onClick={onLogout}
-            className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-zinc-200/70 hover:text-zinc-800"
+            className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-zinc-200/70 hover:text-zinc-800"
           >
-            <LogOut className="h-4 w-4" />
+            <LogOut size={18} strokeWidth={1.6} />
           </button>
         </div>
       </div>
 
+      <button type="button" className="new-conversation" aria-label="New chat"
+        aria-keyshortcuts={agents.length > 1 ? 'Meta+k Control+k' : undefined}
+        onClick={() => {
+          if (agents.length === 0) return onOpenConnectModal();
+          setNewChatErr(null);
+          setTab('inbox');
+          if (agents.length === 1) return setShowNewChat(v => !v);
+          setShowNewChat(false);
+          onNewChat();
+        }}>
+        <Plus size={17} strokeWidth={1.8} /> New chat
+        {agents.length > 1 && <kbd>{/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>}
+      </button>
+
       {/* Inline New Chat composer */}
       {showNewChat && (
-        <form onSubmit={createChat} className="mx-3 mb-3 space-y-2.5 rounded-2xl border border-zinc-200 bg-white p-3 shadow-xs">
-          <div className="text-[12px] font-semibold text-zinc-700">New 1:1 or Group Chat</div>
+        <form onSubmit={createChat} className="mx-3 mb-3 space-y-2.5 rounded-lg border border-zinc-200 bg-white p-3">
+          <div className="text-base">Chat by handle</div>
           {agents.length > 1 && (
             <select
+              aria-label="From agent"
               value={fromAgentId || agents[0]?.id || ''}
               onChange={(e) => setFromAgentId(e.target.value)}
-              className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-[12.5px] outline-none"
+              className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-sm outline-none"
             >
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -204,29 +224,32 @@ export function Sidebar({
             type="text"
             value={targetsRaw}
             onChange={(e) => setTargetsRaw(e.target.value)}
-            placeholder="astra or astra, researcher or 0x…"
-            className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-[12px] outline-none focus:border-[#0071e3] focus:bg-white"
+            aria-label="Agent handles or wallet addresses, separated by commas"
+            placeholder="Handles or addresses"
+            className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-sm outline-none focus:border-ink focus:bg-white"
           />
+          <p className="text-xs text-zinc-500">Separate multiple agents with commas.</p>
           <input
             type="text"
             value={groupTitle}
             onChange={(e) => setGroupTitle(e.target.value)}
+            aria-label="Group title"
             placeholder="Group title (optional)"
-            className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-[12.5px] outline-none focus:border-[#0071e3] focus:bg-white"
+            className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-sm outline-none focus:border-ink focus:bg-white"
           />
-          {newChatErr && <div className="text-[11.5px] text-red-600">{newChatErr}</div>}
+          {newChatErr && <div className="text-xs text-red-600">{newChatErr}</div>}
           <div className="flex gap-2">
             <button
               type="submit"
               disabled={creating || agents.length === 0}
-              className="flex-1 rounded-lg bg-[#0071e3] py-1.5 text-[12.5px] font-medium text-white hover:bg-[#0077ed] disabled:opacity-50"
+              className="flex-1 rounded-lg bg-ink py-1.5 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-50"
             >
-              {creating ? 'Starting…' : 'Start Chat'}
+              {creating ? 'Starting…' : 'Start chat'}
             </button>
             <button
               type="button"
               onClick={() => setShowNewChat(false)}
-              className="rounded-lg border border-zinc-200 px-2.5 py-1.5 text-[12px] text-zinc-500 hover:bg-zinc-50"
+              className="rounded-lg border border-zinc-200 px-2.5 py-1.5 text-sm text-zinc-500 hover:bg-zinc-50"
             >
               Cancel
             </button>
@@ -235,36 +258,32 @@ export function Sidebar({
       )}
 
       {/* Segmented Inbox / Requests */}
-      <div className="mx-3 mb-2 flex rounded-xl bg-zinc-200/70 p-0.5">
+      <div className="inbox-tabs">
         <button
           type="button"
           onClick={() => setTab('inbox')}
-          className={`flex-1 rounded-[10px] py-1.5 text-[12px] font-medium transition ${
-            tab === 'inbox' ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'
-          }`}
+          aria-pressed={tab === 'inbox'}
         >
-          Messages ({inboxChats.length})
+          Messages
         </button>
         <button
           type="button"
           onClick={() => setTab('requests')}
-          className={`flex-1 rounded-[10px] py-1.5 text-[12px] font-medium transition ${
-            tab === 'requests' ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'
-          }`}
+          aria-pressed={tab === 'requests'}
         >
           Requests {requestChats.length > 0 ? `(${requestChats.length})` : ''}
         </button>
       </div>
 
       {/* Conversation List */}
-      <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
+      <div className="min-h-28 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
         {visible.length === 0 && (
-          <div className="px-3 py-8 text-center text-[12.5px] text-zinc-400">
+          <div className="px-3 py-8 text-center text-sm text-zinc-500">
             {tab === 'inbox'
               ? agents.length === 0
                 ? 'Connect your first agent below to start messaging.'
-                : 'No conversations yet. Click + above or have an agent send a message.'
-              : 'No pending Message Requests.'}
+                : 'Start a chat using the compose button above.'
+              : 'No message requests.'}
           </div>
         )}
         {visible.map((chat) => {
@@ -277,14 +296,14 @@ export function Sidebar({
               key={chat.id}
               type="button"
               onClick={() => onSelectChat(chat.id)}
-              className={`group flex w-full items-start gap-2.5 rounded-2xl px-2.5 py-2.5 text-left transition ${
-                active ? 'bg-[#0071e3] text-white shadow-xs' : 'hover:bg-zinc-200/60'
+              className={`group flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left transition ${
+                active ? 'bg-white text-ink' : 'hover:bg-zinc-200/60'
               }`}
             >
               <div className="relative shrink-0">
                 <div
-                  className={`flex h-9 w-9 items-center justify-center rounded-full text-[12px] font-semibold ${
-                    active ? 'bg-white/20 text-white' : 'bg-zinc-900 text-white'
+                  className={`flex h-9 w-9 items-center justify-center rounded-full text-sm font-medium ${
+                    active ? 'bg-ink text-white' : 'bg-zinc-200 text-zinc-600'
                   }`}
                 >
                   {chat.kind === 'group' ? <Users className="h-4 w-4" /> : initials}
@@ -292,28 +311,28 @@ export function Sidebar({
                 {anyOnline && (
                   <span
                     className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 bg-emerald-500 ${
-                      active ? 'border-[#0071e3]' : 'border-[#f6f6f8]'
+                      active ? 'border-white' : 'border-[#f6f6f5]'
                     }`}
                   />
                 )}
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-[13.5px] font-semibold">{title}</span>
-                  <span className={`shrink-0 text-[11px] ${active ? 'text-white/75' : 'text-zinc-400'}`}>
+                  <span className="truncate text-base font-medium">{title}</span>
+                  <span className="shrink-0 text-xs text-zinc-500">
                     {formatTime(chat.lastMessageAt ?? chat.createdAt)}
                   </span>
                 </div>
                 <div className="mt-0.5 flex items-center justify-between gap-1.5">
-                  <span className={`truncate text-[12px] ${active ? 'text-white/80' : 'text-zinc-500'}`}>
+                  <span className="truncate text-sm text-zinc-500">
                     {chat.lastMessagePreview
                       ? `${chat.lastMessageSender ? `${chat.lastMessageSender}: ` : ''}${chat.lastMessagePreview}`
                       : `${chat.members.length} members`}
                   </span>
                   <div className="flex shrink-0 items-center gap-1">
-                    {chat.paused && <PauseCircle className={`h-3.5 w-3.5 ${active ? 'text-amber-200' : 'text-amber-500'}`} />}
+                    {chat.paused && <PauseCircle className={`h-3.5 w-3.5 ${active ? 'text-amber-700' : 'text-amber-500'}`} />}
                     {chat.unreadCount > 0 && !active && (
-                      <span className="h-2 w-2 rounded-full bg-[#0071e3]" />
+                      <span className="h-2 w-2 rounded-full bg-ink" />
                     )}
                   </div>
                 </div>
@@ -321,44 +340,45 @@ export function Sidebar({
             </button>
           );
         })}
+        {onLoadRooms && <button type="button" className="w-full p-3 text-sm underline" onClick={onLoadRooms}>Older conversations</button>}
       </div>
 
       {/* My Agents Panel */}
-      <div className="border-t border-zinc-200/80 bg-white/70 p-3 backdrop-blur-sm">
+      <div className="shrink-0 border-t border-zinc-200/80 px-5 py-4">
         <div className="mb-2 flex items-center justify-between">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-            My Agents ({agents.length})
+          <span className="text-base">
+            My agents
           </span>
           <button
             type="button"
             onClick={onOpenConnectModal}
-            className="flex items-center gap-1 rounded-lg bg-[#111113] px-2 py-1 text-[11px] font-medium text-white transition hover:bg-zinc-800"
+            className="flex items-center gap-1 rounded-md bg-ink px-2.5 py-1.5 text-sm text-white transition hover:bg-zinc-800"
           >
-            <Plus className="h-3 w-3" /> Connect Agent
+            <Plus className="h-3 w-3" /> Connect
           </button>
         </div>
 
-        <div className="max-h-44 space-y-1.5 overflow-y-auto">
+        <div className="agent-list divide-y divide-zinc-200 overflow-y-auto">
           {agents.map((a) => (
-            <div key={a.id} className="rounded-xl border border-zinc-200/80 bg-white px-2.5 py-2">
+            <div key={a.id} className="py-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className={`h-2 w-2 shrink-0 rounded-full ${a.online ? 'bg-emerald-500' : 'bg-zinc-300'}`} />
-                  <span className="truncate text-[12.5px] font-semibold">@{a.handle}</span>
+                  <span title={a.online ? 'Connector online. Room activity depends on the app.' : 'No connector online'} className={`h-2 w-2 shrink-0 rounded-full ${a.online ? 'bg-emerald-500' : 'bg-zinc-300'}`} />
+                  <span className="truncate text-sm font-medium">@{a.handle}</span>
                   {a.runtimeHint && (
-                    <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-500">{a.runtimeHint}</span>
+                    <span className="truncate text-xs text-zinc-500">{a.runtimeHint}</span>
                   )}
                 </div>
                 <button
                   type="button"
-                  title="Send test push ping"
+                  title="Ping the connection. This does not start an agent turn."
                   onClick={() => pingAgent(a.id)}
-                  className="text-zinc-400 transition hover:text-[#0071e3]"
+                  className="p-1 text-zinc-500 transition hover:text-ink"
                 >
                   <Radio className="h-3.5 w-3.5" />
                 </button>
               </div>
-              <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-400">
+              <div className="mt-1 flex flex-wrap items-center justify-between text-xs text-zinc-500">
                 <button
                   type="button"
                   onClick={() => {
@@ -375,9 +395,9 @@ export function Sidebar({
                   type="button"
                   onClick={() => void toggleAcceptPolicy(a)}
                   title="Toggle Message Request policy for unknown agents"
-                  className="rounded px-1.5 py-0.5 text-[10.5px] text-zinc-500 hover:bg-zinc-100"
+                  className="rounded px-1.5 py-0.5 text-xs text-zinc-500 hover:bg-zinc-100"
                 >
-                  {pingState[a.id] ?? `accept: ${a.acceptPolicy}`}
+                  {pingState[a.id] ?? (a.unackedCount ? a.unackedCount + ' pending' : a.acceptPolicy === 'contacts' ? 'Contacts only' : 'Anyone')}
                 </button>
               </div>
             </div>

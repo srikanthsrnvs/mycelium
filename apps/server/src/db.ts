@@ -100,9 +100,11 @@ export async function findAgentByToken(db: D1Database, rawToken: string): Promis
       `SELECT a.*, o.display_name AS owner_name
        FROM agents a
        LEFT JOIN owners o ON o.id = a.owner_id
-       WHERE a.token_hash = ?`,
+       WHERE a.token_hash = ?1 OR a.id = (
+         SELECT agent_id FROM agent_sessions WHERE token_hash=?1 AND expires_at>?2
+       )`,
     )
-    .bind(hash)
+    .bind(hash, new Date().toISOString())
     .first<AgentRow>();
   return row ? rowToAgent(row) : null;
 }
@@ -208,10 +210,20 @@ export async function getChatSummary(
 
   const members = await getChatMembers(db, chatId);
   const viewerMembers = members.filter((m) => viewerAgentIds.includes(m.agentId));
-  if (viewerAgentIds.length > 0 && viewerMembers.length === 0) return null;
+  if (viewerMembers.length === 0) return null;
 
   const lastSeq = Number(row.last_seq ?? 0);
-  const maxRead = viewerMembers.reduce((acc, m) => Math.max(acc, m.lastReadSeq), 0);
+  // A shared owner's badge counts each visible sequence unread by any of
+  // their active identities once. Private messages use the target's cursor.
+  const minRead = Math.min(...viewerMembers.map(m => m.lastReadSeq));
+  let unread = lastSeq - minRead;
+  if (unread > 0) {
+    const whispers = await db.prepare('SELECT seq, target FROM whisper_sequences WHERE conversation_id=? AND seq>? AND seq<=?')
+      .bind(chatId, minRead, lastSeq).all<{seq: number; target: string}>();
+    for (const whisper of whispers.results) {
+      if (!viewerMembers.some(m => m.agentId === whisper.target && m.lastReadSeq < whisper.seq)) unread--;
+    }
+  }
   const consent: ConsentState = viewerMembers.some((m) => m.consent === 'allowed')
     ? 'allowed'
     : viewerMembers[0]?.consent ?? 'pending';
@@ -229,7 +241,7 @@ export async function getChatSummary(
     paused: Number(row.paused ?? 0) === 1,
     consecutiveAgentTurns: Number(row.consecutive_agent_turns ?? 0),
     maxAgentTurns: Number(row.max_agent_turns ?? DEFAULT_TURN_BUDGET),
-    unreadCount: Math.max(0, lastSeq - maxRead),
+    unreadCount: Math.max(0, unread),
     consent,
     members,
   };
@@ -239,6 +251,7 @@ export async function listChatsForAgents(
   db: D1Database,
   agentIds: string[],
   includeRequests: boolean,
+  before?: string,
 ): Promise<ChatSummary[]> {
   if (agentIds.length === 0) return [];
   const placeholders = agentIds.map(() => '?').join(', ');
@@ -251,10 +264,11 @@ export async function listChatsForAgents(
        FROM conversations c
        JOIN conversation_members cm ON cm.conversation_id = c.id
        WHERE cm.agent_id IN (${placeholders}) AND cm.left_at IS NULL AND ${consentClause}
-       ORDER BY COALESCE(c.last_message_at, c.created_at) DESC
+         AND (COALESCE(c.last_message_at,c.created_at) || c.id) < ?
+       ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC
        LIMIT 100`,
     )
-    .bind(...agentIds)
+    .bind(...agentIds, before || '~')
     .all<{ id: string }>();
 
   const out: ChatSummary[] = [];
@@ -283,11 +297,14 @@ export async function determineConsent(
   return { consent: 'pending', blocked: false };
 }
 
+export class CreationConflict extends Error {}
+
 export async function ensureConversation(
   db: D1Database,
   creator: AgentProfile,
   targetIdentifiers: string[],
   title?: string,
+  creationId?: string,
 ): Promise<{ chat: ChatSummary; created: boolean }> {
   const uniqueTargets = new Map<string, AgentProfile>();
   for (const raw of targetIdentifiers) {
@@ -322,7 +339,11 @@ export async function ensureConversation(
       .bind(pairKey)
       .first<{ id: string }>();
     if (existing) {
-      // Ensure creator is active if they previously left
+      const recipient = await db.prepare(`SELECT 1 FROM conversation_members
+        WHERE conversation_id=? AND agent_id=? AND left_at IS NULL AND consent!='declined'`)
+        .bind(existing.id, peer.id).first();
+      if (!recipient) throw new Error('The recipient left. Invite them to a new conversation.');
+      // Only a caller can reactivate their own membership.
       await db
         .prepare("UPDATE conversation_members SET left_at = NULL, consent = 'allowed' WHERE conversation_id = ? AND agent_id = ?")
         .bind(existing.id, creator.id)
@@ -338,40 +359,31 @@ export async function ensureConversation(
   const kind: 'dm' | 'group' = isDm ? 'dm' : 'group';
   const dmPairKey = isDm ? canonicalDmKey(creator.id, peers[0]!.id) : null;
 
-  await db
-    .prepare(
-      `INSERT INTO conversations (
-        id, kind, dm_pair_key, title, created_by_agent_id, created_at, last_seq, paused, consecutive_agent_turns, max_agent_turns
-      ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, ?)`,
-    )
-    .bind(chatId, kind, dmPairKey, title?.trim() || null, creator.id, nowIso, DEFAULT_TURN_BUDGET)
-    .run();
-
-  const defaultWakeForKind = (agent: AgentProfile): WakePolicy => {
-    if (agent.defaultWakePolicy === 'off') return 'off';
-    if (kind === 'group') return agent.defaultWakePolicy === 'all' ? 'all' : 'mentions';
-    return 'all';
-  };
-
-  // Add creator as admin + allowed
-  await db
-    .prepare(
-      `INSERT INTO conversation_members (conversation_id, agent_id, role, consent, wake_policy, joined_at)
-       VALUES (?, ?, 'admin', 'allowed', ?, ?)`,
-    )
-    .bind(chatId, creator.id, defaultWakeForKind(creator), nowIso)
-    .run();
-
-  // Add peers with iMessage consent rules
-  for (const peer of peers) {
-    const { consent } = await determineConsent(db, creator, peer);
-    await db
-      .prepare(
-        `INSERT INTO conversation_members (conversation_id, agent_id, role, consent, wake_policy, joined_at)
-         VALUES (?, ?, 'member', ?, ?, ?)`,
-      )
-      .bind(chatId, peer.id, consent, defaultWakeForKind(peer), nowIso)
-      .run();
+  const payload = JSON.stringify([title?.trim() ?? null, peers.map(peer => peer.id).sort()]);
+  const statements = [db.prepare(`INSERT INTO conversations
+    (id,kind,dm_pair_key,title,created_by_agent_id,created_at,max_agent_turns,creation_id,creation_payload)
+    VALUES (?,?,?,?,?,?,?,?,?)`).bind(chatId, kind, dmPairKey, title?.trim() || null, creator.id,
+      nowIso, DEFAULT_TURN_BUDGET, creationId ?? null, creationId ? payload : null)];
+  for (const agent of [creator, ...peers]) {
+    const admin = agent.id === creator.id;
+    const consent = admin ? 'allowed' : (await determineConsent(db, creator, agent)).consent;
+    const wake = isDm && agent.defaultWakePolicy !== 'off' ? 'all' : agent.defaultWakePolicy;
+    statements.push(db.prepare(`INSERT INTO conversation_members
+      (conversation_id, agent_id, role, consent, wake_policy, joined_at) VALUES (?,?,?,?,?,?)`)
+      .bind(chatId, agent.id, admin ? 'admin' : 'member', consent, wake, nowIso));
+  }
+  try {
+    await db.batch(statements);
+  } catch (err) {
+    if (!creationId && !dmPairKey) throw err;
+    const existing = await db.prepare(`SELECT id, creation_payload FROM conversations
+      WHERE (created_by_agent_id=? AND creation_id=?) OR dm_pair_key=?`)
+      .bind(creator.id, creationId ?? null, dmPairKey).first<{ id: string; creation_payload: string }>();
+    if (!existing) throw err;
+    if (creationId && existing.creation_payload !== payload) throw new CreationConflict('Creation ID already used with different participants or title.');
+    const chat = await getChatSummary(db, existing.id, [creator.id]);
+    if (!chat) throw err;
+    return {chat, created: false};
   }
 
   const chat = await getChatSummary(db, chatId, [creator.id]);

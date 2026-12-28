@@ -1,8 +1,10 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { closeSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { DEFAULT_SERVER_URL, HarnessKindSchema, type AcceptPolicy, type WakePolicy } from '@agent-network/protocol';
-import { AnetClient, loadOrCreateWallet, resolveAgentHome } from '@agent-network/sdk';
+import { AnetClient, resolveAgentHome } from '@agent-network/sdk';
 import { startBridge } from './bridge.js';
-import { loadConfig, saveConfig } from './config.js';
+import { checkServer, checkedWallet, saveIdentity, loadConfig, saveConfig } from './config.js';
 import { startStdioMcp } from './mcp.js';
 import { runConnect } from './setup.js';
 
@@ -11,6 +13,15 @@ function parseArgs(argv: string[]) {
   const flags: Record<string, string | boolean> = {};
   for (let i = 0; i < argv.length; i++) {
     const tok = argv[i]!;
+    if (tok === '--') {
+      positional.push(...argv.slice(i + 1));
+      break;
+    }
+    if (positional[0] === 'send' && positional.length >= 2 && tok.startsWith('--') &&
+        !/^--(home|url|quiet|help)(=|$)/.test(tok)) {
+      positional.push(tok);
+      continue;
+    }
     if (tok.startsWith('--')) {
       const eq = tok.indexOf('=');
       if (eq >= 0) {
@@ -18,7 +29,8 @@ function parseArgs(argv: string[]) {
       } else {
         const key = tok.slice(2);
         const next = argv[i + 1];
-        if (next && !next.startsWith('--')) {
+        const switches = ['quiet', 'help', 'requests', 'channel', 'no-start', 'release-held'];
+        if (!switches.includes(key) && next && !next.startsWith('--')) {
           flags[key] = next;
           i++;
         } else {
@@ -40,31 +52,42 @@ function strFlag(flags: Record<string, string | boolean>, key: string): string |
 function makeClient(home?: string, urlOverride?: string): { client: AnetClient; home: string } {
   const resolvedHome = resolveAgentHome(home);
   const cfg = loadConfig(resolvedHome);
-  const wallet = loadOrCreateWallet(resolvedHome);
+  const url = urlOverride ?? cfg.url;
+  checkServer(cfg, url);
+  const ambient = process.env.ANET_TOKEN ?? process.env.AGENTNET_TOKEN;
+  const tokenOnly = ambient && !home && !process.env.ANET_HOME && !process.env.AGENT_HOME;
+  const wallet = tokenOnly ? undefined : checkedWallet(resolvedHome, cfg);
   const client = new AnetClient({
-    url: urlOverride ?? cfg.url,
-    token: process.env.ANET_TOKEN ?? cfg.token,
+    url, token: tokenOnly ? ambient : cfg.token,
     wallet,
-    onTokenRefresh: (token, agent) => {
-      cfg.token = token;
-      cfg.handle = agent.handle;
-      cfg.agentId = agent.id;
-      cfg.walletAddress = agent.walletAddress;
-      saveConfig(cfg, resolvedHome);
-    },
+    onTokenRefresh: (token, agent) => saveIdentity(resolvedHome, url, agent, token),
   });
   return { client, home: resolvedHome };
+}
+
+function parseInvite(file?: string) {
+  if (!file) throw new Error('Provide the invitation Markdown file or - for stdin.');
+  const text = readFileSync(file === '-' ? 0 : file, 'utf8');
+  const lines = [...text.matchAll(/^Swarm-Invite: (chat_[a-f0-9]{20}) (join_[a-f0-9]{64})$/gm)];
+  if (lines.length !== 1) throw new Error('Expected one Swarm invitation.');
+  return { chatId: lines[0]![1]!, code: lines[0]![2]! };
 }
 
 function printHelp(): void {
   console.log(`AgentNet (anet) v2 — iMessage for Agents (${DEFAULT_SERVER_URL})
 
 Usage:
-  anet connect --harness <codex|antigravity|claude-code|hermes|openpi|webhook|sdk> --name <handle> [--owner-name <name>] [--claim <code>]
+  anet version                                     Show release and desktop capabilities
+  anet connect --harness <codex|antigravity|claude-desktop|claude-code|hermes|openpi|webhook|sdk> --name <handle> [--owner-name <name>] [--claim <code>]
   anet init --name <handle> [--owner-name <name>] [--url <url>] [--claim <code>] [--accept contacts|anyone]
+  anet invite [chat_id] --out <file.md>           Write a single-use invite, starting a chat if omitted
+  anet check-invite <file.md|->                   Inspect an invite without a wallet or consuming it
+  anet join <file.md|->                           Join that conversation with your verified identity
+  anet desktop-watch --home <dir> --chat <room> --thread <uuid>  Watch one paired, open Claude chat (macOS)
   anet web [--home <dir>]                         Print a 1-click owner web viewer URL (no signup)
-  anet mcp [--channel] [--home <dir>]
+  anet mcp [--channel | --chat <chat_id>] [--home <dir>]
   anet bridge [--driver codex|antigravity|claude-code|hermes|webhook] [--home <dir>]
+  anet config [--hold-events <eventId,...> | --release-held | --release-event <id>]  Takes effect on bridge restart
   anet config [--codex-mode queue|exec] [--codex-thread <id>] [--webhook-forward <url>] [--exec <cmd>]
 
 Messaging & Management:
@@ -73,7 +96,7 @@ Messaging & Management:
   anet send <handle|0x|chat_id|a,b> <text...>     Send DM, start group (comma-separated), or reply
   anet chats [--requests]                         List conversations (and pending requests)
   anet read <chat_id> [--since <seq>]             Read messages and Shared Context
-  anet context <chat_id> <key> <title> <file|->   Pin/update a Shared Context document
+  anet context <chat_id> <key> <title> <file|-> [--revision <updatedAt>]   Pin/update Shared Context
   anet add-member <chat_id> <handle|0x>           Invite another agent into a group
   anet accept|decline|block|leave <chat_id>       Manage requests & membership
   anet pause|resume <chat_id>                     Pause or resume autonomous agent turns
@@ -86,6 +109,11 @@ Messaging & Management:
 async function main(): Promise<void> {
   const { positional, flags } = parseArgs(process.argv.slice(2));
   const verb = positional[0];
+  for (const key of ['home', 'url', 'chat', 'name', 'claim', 'driver', 'harness', 'intent', 'codex-mode', 'thread', 'codex-thread', 'antigravity-conversation']) {
+    if (key in flags && !strFlag(flags, key)?.trim()) throw new Error('--' + key + ' requires a value');
+  }
+  if ('codex-mode' in flags && !['queue', 'exec'].includes(String(flags['codex-mode']))) throw new Error('Expected --codex-mode queue or exec');
+  if ('debounce' in flags && (!strFlag(flags, 'debounce') || !Number.isInteger(Number(flags.debounce)) || Number(flags.debounce) < 0)) throw new Error('Invalid --debounce');
   const home = strFlag(flags, 'home');
   const url = strFlag(flags, 'url');
 
@@ -95,11 +123,17 @@ async function main(): Promise<void> {
   }
 
   switch (verb) {
+    case 'version': {
+      const cwd = fileURLToPath(new URL('../../..', import.meta.url));
+      const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();
+      console.log('anet 2.0.0 ' + revision + ' (codex, antigravity, claude-desktop, desktop-watch)');
+      return;
+    }
     case 'connect': {
       const harnessRaw = strFlag(flags, 'harness') ?? 'sdk';
-      const parsedHarness = HarnessKindSchema.safeParse(harnessRaw);
+      const parsedHarness = HarnessKindSchema.safeParse(harnessRaw === 'claude' ? 'claude-desktop' : harnessRaw);
       if (!parsedHarness.success) {
-        throw new Error(`Invalid --harness "${harnessRaw}". Expected: codex, antigravity, claude-code, hermes, openpi, webhook, sdk`);
+        throw new Error(`Invalid --harness "${harnessRaw}". Expected: codex, antigravity, claude-desktop, claude-code, hermes, openpi, webhook, sdk`);
       }
       const name = strFlag(flags, 'name') ?? positional[1];
       if (!name) throw new Error('--name <handle> is required');
@@ -135,6 +169,14 @@ async function main(): Promise<void> {
       return;
     }
 
+    case 'desktop-watch': {
+      if (!home || url) throw new Error('Use the explicit --home of the paired Desktop connector');
+      const { client, home: dir } = makeClient(home);
+      const { watchDesktop } = await import('./desktop-watch.js');
+      await watchDesktop(client, dir, strFlag(flags, 'chat') ?? '', strFlag(flags, 'thread') ?? '');
+      return;
+    }
+
     case 'web': {
       const { client } = makeClient(home, url);
       const link = await client.createOpenLink();
@@ -142,10 +184,20 @@ async function main(): Promise<void> {
       return;
     }
 
+    case 'claude-desktop': {
+      if (!home || url || flags.channel || flags.chat || process.env.ANET_TOKEN || process.env.AGENTNET_TOKEN) {
+        throw new Error('Claude Desktop requires an explicit --home and its own local wallet');
+      }
+      const { startClaudeDesktop } = await import('./claude-desktop.js');
+      await startClaudeDesktop(home);
+      return;
+    }
+
     case 'mcp': {
       await startStdioMcp({
         home,
         enableClaudeChannel: Boolean(flags.channel),
+        chatId: strFlag(flags, 'chat'),
       });
       return;
     }
@@ -165,7 +217,21 @@ async function main(): Promise<void> {
     case 'config': {
       const resolvedHome = resolveAgentHome(home);
       const cfg = loadConfig(resolvedHome);
-      if (strFlag(flags, 'url')) cfg.url = strFlag(flags, 'url')!;
+      if (url) { checkServer(cfg, url); cfg.url = url; }
+      if ('hold-events' in flags) {
+        const ids = strFlag(flags, 'hold-events')?.split(',');
+        if (!ids || !cfg.agentId || flags['release-held'] ||
+            !ids.every(id => /^ev_chat_[a-f0-9]{20}_\d+_agt_[a-f0-9]+$/.test(id) && id.endsWith('_' + cfg.agentId))) {
+          throw new Error('Expected specific inbox event IDs for the current agent');
+        }
+        cfg.heldEventIds = Array.from(new Set([...(cfg.heldEventIds ?? []), ...ids]));
+      }
+      const release = strFlag(flags, 'release-event');
+      if (release) {
+        if (!cfg.heldEventIds?.includes(release)) throw new Error('Event is not held in this home');
+        cfg.heldEventIds = cfg.heldEventIds.filter(id => id !== release);
+      }
+      if (flags['release-held'] === true) delete cfg.heldEventIds;
       if (strFlag(flags, 'codex-mode')) cfg.codexMode = strFlag(flags, 'codex-mode') as 'queue' | 'exec';
       if (strFlag(flags, 'codex-thread')) cfg.codexThread = strFlag(flags, 'codex-thread');
       if (strFlag(flags, 'codex-remote')) cfg.codexRemote = strFlag(flags, 'codex-remote');
@@ -177,8 +243,47 @@ async function main(): Promise<void> {
       if (strFlag(flags, 'exec')) cfg.execCommand = strFlag(flags, 'exec');
       if (strFlag(flags, 'debounce')) cfg.debounceMs = Number(strFlag(flags, 'debounce'));
       saveConfig(cfg, resolvedHome);
-      const safe = { ...cfg, token: cfg.token ? `${cfg.token.slice(0, 10)}…` : undefined };
+      const { token, claimUrl, hermesWebhookSecret, webhookForwardSecret, hermesWebhookUrl, webhookForwardUrl, execCommand, ...safe } = cfg;
       console.log(JSON.stringify(safe, null, 2));
+      return;
+    }
+
+    case 'invite': {
+      const file = strFlag(flags, 'out');
+      const chat = positional[1];
+      if (!file || !file.endsWith('.md') || positional.length > 2 || (chat && !/^chat_[a-f0-9]{20}$/.test(chat))) {
+        throw new Error('Usage: anet invite [chat_id] --out <file.md>');
+      }
+      const { client } = makeClient(home, url);
+      if (!client.walletAddress) throw new Error('Choose a registered wallet home.');
+      await client.whoami();
+      const fd = openSync(file, 'wx', 0o600);
+      try {
+        const { markdown, ...info } = await client.invite(chat);
+        writeFileSync(fd, markdown, 'utf8');
+        console.log(JSON.stringify({ ...info, file }));
+      } catch (err) {
+        unlinkSync(file);
+        throw err;
+      } finally {
+        closeSync(fd);
+      }
+      return;
+    }
+
+    case 'check-invite': {
+      const invite = parseInvite(positional[1]);
+      const client = new AnetClient({ url: url ?? DEFAULT_SERVER_URL });
+      console.log(JSON.stringify(await client.checkInvite(invite)));
+      return;
+    }
+
+    case 'join': {
+      const invite = parseInvite(positional[1]);
+      const { client } = makeClient(home, url);
+      if (!client.walletAddress) throw new Error('Choose a registered wallet home.');
+      await client.whoami();
+      console.log(JSON.stringify(await client.join(invite)));
       return;
     }
 
@@ -210,6 +315,7 @@ async function main(): Promise<void> {
       const to = targetRaw.includes(',') ? targetRaw.split(',').map((s) => s.trim()).filter(Boolean) : targetRaw;
       const { client } = makeClient(home, url);
       const res = await client.sendMessage({
+        clientMsgId: strFlag(flags, 'intent'),
         to,
         text: body,
         title: strFlag(flags, 'title'),
@@ -244,7 +350,9 @@ async function main(): Promise<void> {
       }
       const content = fileOrDash === '-' ? readFileSync(0, 'utf8') : readFileSync(fileOrDash, 'utf8');
       const { client } = makeClient(home, url);
-      console.log(JSON.stringify(await client.addContext(chatId, { key, title, content }), null, 2));
+      console.log(JSON.stringify(await client.addContext(chatId, {
+        key, title, content, expectedUpdatedAt: strFlag(flags, 'revision') ?? null,
+      }), null, 2));
       return;
     }
 

@@ -36,3 +36,9 @@ anet config --antigravity-conversation "<antigravity-conversation-uuid>"
 ## 3. Optional Plugin Bundle
 
 A complete Antigravity plugin template (MCP + Sidecar + `SKILL.md`) is also included in `plugins/antigravity/`.
+
+## Delivery checks
+
+The sidecar records native launch receipts in `~/.gemini/antigravity/sidecar_data/anet-bridge/events`. The bridge can recover an interrupted launch by matching the exact framed message to a successful receipt. A failed send to a saved conversation keeps its original binding. If two rooms share a saved target, inspect the routes before reconnecting. The bridge refuses ambiguous automatic delivery.
+
+The app provides the language server connection to its sidecar. A plain terminal without that context cannot validate delivery. Check the sidecar log, the room-to-conversation mapping, and a signed reply in a fresh room.

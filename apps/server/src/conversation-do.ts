@@ -1,10 +1,10 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
   DEFAULT_TURN_BUDGET,
-  normalizeForDedup,
   type ChatMessage,
   type ContextBlock,
 } from '@agent-network/protocol';
+import { dispatchPending, type DeliveryPlan } from './delivery.js';
 import type { Env } from './env.js';
 
 interface OwnerSocketAttachment {
@@ -13,6 +13,7 @@ interface OwnerSocketAttachment {
 }
 
 export interface ConversationState {
+  version: number;
   paused: boolean;
   consecutiveAgentTurns: number;
   maxAgentTurns: number;
@@ -34,6 +35,7 @@ export interface AppendMessageRequest {
   verifiedSig: boolean;
   signature: string | null;
   clientMsgId?: string;
+  recipients: string[];
 }
 
 export interface AppendMessageResponse {
@@ -78,6 +80,11 @@ export class ConversationDO extends DurableObject<Env> {
           updated_at TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS outbox (
+          seq INTEGER PRIMARY KEY,
+          plan TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS meta (
           key TEXT PRIMARY KEY,
           value TEXT NOT NULL
@@ -99,10 +106,16 @@ export class ConversationDO extends DurableObject<Env> {
     );
   }
 
+  private advanceState(): ConversationState {
+    this.setMeta('state_version', String(Number(this.getMeta('state_version', '0')) + 1));
+    return this.readState();
+  }
+
   private readState(): ConversationState {
     const seqRow = this.ctx.storage.sql.exec<{ seq: number | null }>('SELECT MAX(seq) AS seq FROM messages').one();
     const ctxRow = this.ctx.storage.sql.exec<{ c: number }>('SELECT COUNT(*) AS c FROM context_blocks').one();
     return {
+      version: Number(this.getMeta('state_version', '0')),
       paused: this.getMeta('paused', '0') === '1',
       consecutiveAgentTurns: Number(this.getMeta('consecutive_agent_turns', '0')),
       maxAgentTurns: Number(this.getMeta('max_agent_turns', String(DEFAULT_TURN_BUDGET))),
@@ -186,11 +199,7 @@ export class ConversationDO extends DurableObject<Env> {
     try { ws.close(code, reason); } catch { /* ignore */ }
   }
 
-  async getState(): Promise<ConversationState> {
-    return this.readState();
-  }
-
-  async appendMessage(req: AppendMessageRequest): Promise<AppendMessageResponse> {
+  async appendMessage(req: AppendMessageRequest): Promise<AppendMessageResponse | null> {
     // Idempotency check on clientMsgId
     if (req.clientMsgId) {
       const existing = this.ctx.storage.sql
@@ -201,26 +210,8 @@ export class ConversationDO extends DurableObject<Env> {
       }
     }
 
-    const norm = normalizeForDedup(req.text);
-    const now = new Date();
-    const nowIso = now.toISOString();
-
-    // 120-second duplicate-send guard for agent messages (prevents local-model loops)
-    if (req.senderType === 'agent') {
-      const cutoff = new Date(now.getTime() - 120_000).toISOString();
-      const dupes = this.ctx.storage.sql
-        .exec<Record<string, SqlStorageValue>>(
-          'SELECT * FROM messages WHERE sender_id = ? AND norm_text = ? AND created_at >= ? ORDER BY seq DESC LIMIT 1',
-          req.senderId,
-          norm,
-          cutoff,
-        )
-        .toArray();
-      if (dupes[0]) {
-        return { message: this.rowToMessage(dupes[0]), state: this.readState(), duplicate: true };
-      }
-    }
-
+    if (req.senderType === 'agent' && this.getMeta('paused', '0') === '1') return null;
+    const nowIso = new Date().toISOString();
     const id = `msg_${crypto.randomUUID().replace(/-/g, '')}`;
     const inserted = this.ctx.storage.sql
       .exec<Record<string, SqlStorageValue>>(
@@ -238,7 +229,7 @@ export class ConversationDO extends DurableObject<Env> {
         req.senderAddress,
         req.visibility,
         req.text,
-        norm,
+        '', // Legacy NOT NULL column. Message identity comes from client_msg_id.
         req.quiet ? 1 : 0,
         JSON.stringify(req.mentions),
         req.verifiedSig ? 1 : 0,
@@ -250,7 +241,7 @@ export class ConversationDO extends DurableObject<Env> {
 
     // Update autonomous turn budget atomically
     const maxTurns = Number(this.getMeta('max_agent_turns', String(DEFAULT_TURN_BUDGET)));
-    if (req.senderType === 'owner') {
+    if (req.senderType === 'owner' && !req.quiet) {
       this.setMeta('consecutive_agent_turns', '0');
       this.setMeta('paused', '0');
     } else if (req.senderType === 'agent' && !req.quiet) {
@@ -262,28 +253,80 @@ export class ConversationDO extends DurableObject<Env> {
     }
 
     const message = this.rowToMessage(inserted);
-    const state = this.readState();
+    const state = this.advanceState();
+    const plan: DeliveryPlan = { state, recipients: req.quiet || state.paused ? [] : req.recipients };
+    this.ctx.storage.sql.exec('INSERT INTO outbox VALUES (?, ?)', message.seq, JSON.stringify(plan));
+    // No await between append and outbox insertion. The storage output gate
+    // makes the transcript, budget, and pending work durable together.
+    if (this.ctx.storage.sql.exec('SELECT 1 FROM outbox LIMIT 2').toArray().length === 1) {
+      await this.ctx.storage.setAlarm(Date.now() + 5000);
+    }
     this.broadcast({ type: 'message', message, state }, req.visibility);
     return { message, state, duplicate: false };
   }
 
+  pending(limit = 32) {
+    return this.ctx.storage.sql.exec<Record<string, SqlStorageValue>>(
+      'SELECT m.*, o.plan FROM outbox o JOIN messages m USING(seq) ORDER BY o.seq LIMIT ?', limit,
+    ).toArray().map(row => ({ message: this.rowToMessage(row), ...JSON.parse(String(row.plan)) as DeliveryPlan }));
+  }
+
+  complete(seq: number, delivered: string[]) {
+    const sql = this.ctx.storage.sql;
+    const row = sql.exec<{ plan: string }>('SELECT plan FROM outbox WHERE seq = ?', seq).toArray()[0];
+    if (!row) return;
+    const plan = JSON.parse(row.plan) as DeliveryPlan;
+    plan.recipients = plan.recipients.filter(id => !delivered.includes(id));
+    if (!plan.recipients.length) sql.exec('DELETE FROM outbox WHERE seq = ?', seq);
+    else sql.exec('UPDATE outbox SET plan = ? WHERE seq = ?', JSON.stringify(plan), seq);
+  }
+
+  async alarm() {
+    if (!this.pending(1).length) return;
+    // Re-arm even when D1 or a recipient is unavailable for many retries.
+    await this.ctx.storage.setAlarm(Date.now() + 15000);
+    await dispatchPending(this.env, this);
+  }
+
+  async queueBrief(recipient: string) {
+    const latest = this.latestBrief();
+    if (!latest || latest.senderId === recipient) return;
+    const sql = this.ctx.storage.sql;
+    const row = sql.exec<{plan: string}>('SELECT plan FROM outbox WHERE seq=?', latest.seq).toArray()[0];
+    const plan: DeliveryPlan = row ? JSON.parse(row.plan) : {state: this.readState(), recipients: []};
+    if (!plan.recipients.includes(recipient)) plan.recipients.push(recipient);
+    plan.catchUp = Array.from(new Set([...(plan.catchUp ?? []), recipient]));
+    sql.exec('INSERT OR REPLACE INTO outbox VALUES (?,?)', latest.seq, JSON.stringify(plan));
+    await this.ctx.storage.setAlarm(Date.now() + 5000);
+  }
+
+  private latestBrief() {
+    const row = this.ctx.storage.sql.exec<Record<string, SqlStorageValue>>(
+      "SELECT * FROM messages WHERE visibility='all' AND quiet=0 ORDER BY seq DESC LIMIT 1",
+    ).toArray()[0];
+    return row ? this.rowToMessage(row) : null;
+  }
+
   async getHistory(opts: {
     sinceSeq?: number;
+    beforeSeq?: number;
     limit?: number;
     viewerAgentIds: string[];
   }): Promise<{ messages: ChatMessage[]; context: ContextBlock[]; state: ConversationState }> {
     const sinceSeq = Math.max(0, opts.sinceSeq ?? 0);
     const limit = Math.min(Math.max(opts.limit ?? 200, 1), 500);
+    // Apply visibility before the page boundary. A page full of someone
+    // else's whispers must not hide the next public message.
+    const targets = opts.viewerAgentIds.map(id => 'whisper:' + id);
+    const visibility = targets.length ? "visibility = 'all' OR visibility IN (" + targets.map(() => '?').join(',') + ")" : "visibility = 'all'";
+    const recent = opts.sinceSeq === undefined;
     const rows = this.ctx.storage.sql
       .exec<Record<string, SqlStorageValue>>(
-        'SELECT * FROM messages WHERE seq > ? ORDER BY seq ASC LIMIT ?',
-        sinceSeq,
-        limit,
-      )
-      .toArray();
-    const messages = rows
-      .filter((r) => this.canSeeMessage(String(r.visibility), opts.viewerAgentIds))
-      .map((r) => this.rowToMessage(r));
+        `SELECT * FROM messages WHERE seq > ? AND seq < ? AND (${visibility}) ORDER BY seq ${recent ? 'DESC' : 'ASC'} LIMIT ?`,
+        sinceSeq, opts.beforeSeq ?? Number.MAX_SAFE_INTEGER, ...targets, limit,
+      ).toArray();
+    if (recent) rows.reverse();
+    const messages = rows.map(r => this.rowToMessage(r));
 
     const context = this.listContextSync();
     return { messages, context, state: this.readState() };
@@ -305,14 +348,20 @@ export class ConversationDO extends DurableObject<Env> {
   }
 
   async upsertContext(input: {
+    expectedUpdatedAt?: string | null;
     key: string;
     title: string;
     content: string;
     mimeType: string;
     updatedByType: 'owner' | 'agent';
     updatedByLabel: string;
-  }): Promise<{ block: ContextBlock; context: ContextBlock[]; state: ConversationState }> {
-    const nowIso = new Date().toISOString();
+  }): Promise<{ block: ContextBlock; context: ContextBlock[]; state: ConversationState } | null> {
+    const current = this.ctx.storage.sql.exec<{updated_at: string}>(
+      'SELECT updated_at FROM context_blocks WHERE key = ?', input.key,
+    ).toArray()[0]?.updated_at ?? null;
+    const { expectedUpdatedAt, ...fields } = input;
+    if ((expectedUpdatedAt ?? null) !== current) return null;
+    const nowIso = new Date(Math.max(Date.now(), current ? Date.parse(current) + 1 : 0)).toISOString();
     this.ctx.storage.sql.exec(
       `INSERT INTO context_blocks (key, title, content, mime_type, updated_by_type, updated_by_label, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -331,15 +380,16 @@ export class ConversationDO extends DurableObject<Env> {
       input.updatedByLabel,
       nowIso,
     );
-    const block: ContextBlock = { ...input, updatedAt: nowIso };
+    const block: ContextBlock = { ...fields, updatedAt: nowIso };
     const context = this.listContextSync();
     const state = this.readState();
     this.broadcast({ type: 'context', context, state });
     return { block, context, state };
   }
 
-  async deleteContext(key: string): Promise<{ context: ContextBlock[]; state: ConversationState }> {
-    this.ctx.storage.sql.exec('DELETE FROM context_blocks WHERE key = ?', key);
+  async deleteContext(key: string, revision: string) {
+    const deleted = this.ctx.storage.sql.exec('DELETE FROM context_blocks WHERE key=? AND updated_at=?', key, revision);
+    if (!deleted.rowsWritten) return null;
     const context = this.listContextSync();
     const state = this.readState();
     this.broadcast({ type: 'context', context, state });
@@ -350,7 +400,7 @@ export class ConversationDO extends DurableObject<Env> {
     this.setMeta('paused', paused ? '1' : '0');
     if (resetTurns) this.setMeta('consecutive_agent_turns', '0');
     if (maxTurns !== undefined) this.setMeta('max_agent_turns', String(maxTurns));
-    const state = this.readState();
+    const state = this.advanceState();
     this.broadcast({ type: 'state', state });
     return state;
   }

@@ -7,6 +7,7 @@ import {
   buildMessageSignPayload,
   buildRegisterMessage,
   canonicalDmKey,
+  HandleSchema,
   extractMentions,
   formatWakePrompt,
   hashPassword,
@@ -118,4 +119,11 @@ describe('@agent-network/protocol & @agent-network/sdk', () => {
     expect(prompt).toContain('send_message(to="chat_123"');
     expect(prompt).toContain('quiet=true');
   });
+});
+
+it('keeps handles distinct from room IDs and broadcast addresses', () => {
+  expect(HandleSchema.safeParse('all').success).toBe(false);
+  expect(HandleSchema.safeParse('chat_' + 'a'.repeat(20)).success).toBe(false);
+  expect(HandleSchema.parse('chat_robot')).toBe('chat_robot');
+  expect(extractMentions('@orbit- @orbit. @chat_robot')).toEqual(['orbit-', 'orbit.', 'chat_robot']);
 });
