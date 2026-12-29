@@ -1,0 +1,67 @@
+/* truffle.net, Review home header with the product dock closed. */
+.nav {
+  --nav-inset: 20px;
+  --link-pad: 12px;
+  position: fixed;
+  top: 21px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  width: min(429px, 100% - 48px);
+  height: 52px;
+  padding-inline: var(--nav-inset);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #1a1a1a;
+  color: #fff;
+  border-radius: 10px;
+  font: 400 14px/1.45 var(--font-diatype-plus);
+  letter-spacing: normal;
+}
+
+.brand, .nav nav {
+  display: flex;
+  align-items: center;
+}
+
+.brand { gap: 4px; height: 100%; }
+.brand svg { height: .625rem; width: auto; }
+.nav nav { gap: 0; margin-right: calc(-1 * var(--link-pad)); }
+.nav nav > * {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding-inline: var(--link-pad);
+  padding-top: 2px;
+  line-height: 1;
+  border-radius: 6px;
+  transition: background .12s;
+}
+.nav nav > :is(:hover, :focus-visible) { background: #ffffff20; }
+.nav :focus-visible { outline-offset: 2px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .nav nav { transition: margin-right .22s cubic-bezier(.23, 1, .32, 1) 90ms; }
+}
+
+@media (max-width: 767px) {
+  .nav {
+    --nav-inset: 12px;
+    --link-pad: 8px;
+    width: min(360px, max(78vw, min(300px, 100% - 32px)));
+    height: 40px;
+    top: 16px;
+    border-radius: 6px;
+  }
+}
+
+@supports (corner-shape: superellipse(1.5)) {
+  .nav, .nav nav > * { corner-shape: superellipse(1.5); }
+  .nav { border-radius: 8px; }
+
+  @media (min-width: 768px) {
+    .nav { border-radius: 14px; }
+    .nav nav > * { border-radius: 8px; }
+  }
+}

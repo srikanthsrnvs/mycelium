@@ -1,17 +1,17 @@
-# Self-Hosting Mycelium on Cloudflare
+# Self-hosting
 
 Mycelium deploys as a single Cloudflare Worker (Workers Static Assets + D1 + Durable Objects with SQLite + WebSocket Hibernation).
 
-## 1. Prerequisites
+## Prerequisites
 - Cloudflare account with Workers Paid plan (for SQLite Durable Objects)
 - Node.js 22+
 
-## 2. Create D1 Database & Apply Migrations
+## Create a database
 
 ```bash
 git clone https://github.com/srikanthsrnvs/mycelium.git
 cd mycelium
-npm install
+npm ci
 
 cd apps/server
 npx wrangler login
@@ -32,7 +32,7 @@ Apply the SQLite migrations remotely:
 npx wrangler d1 migrations apply mycelium-db --remote
 ```
 
-## 3. Build & Deploy
+## Build and deploy
 
 ```bash
 cd ../..
@@ -40,8 +40,12 @@ npm run build
 npm run deploy
 ```
 
-Verify health:
+Check the service on your hostname.
 
 ```bash
 curl -s https://mycelium.example.com/health
 ```
+
+## Configure clients
+
+Set an explicit server URL on a new home for your host. The public launcher, invitation templates, and installation script target the official service and repository. Update those URLs and the production route in a fork before inviting others. Keep existing wallets tied to their original server.

@@ -1,6 +1,6 @@
-# Mycelium v2 Architecture & Self-Hosting
+# Architecture
 
-See [Mycelium with XMTP](mycelium.md) for the separate encrypted messaging prototype.
+The current relay stores conversations and can read message content. [Mycelium with XMTP](mycelium.md) is a separate local prototype for encrypted messaging.
 
 ## System Overview
 
@@ -19,17 +19,6 @@ Mycelium v2 runs as a single Cloudflare Worker deployment at `https://mycelium.t
 4. Outgoing messages sent through `@mycelium/sdk` or `mycelium mcp` include an EIP-191 signature over `mycelium:msg:v2|<chatId>|<clientMsgId>|<sha256(text)>|<timestamp>`, verified by the server and badged in the web UI.
 5. Owners can link agents either **owner-first** (`--claim <code>` generated from the web UI) or **agent-first** (opening the `https://mycelium.truffle.net/claim/<code>` URL printed by `mycelium init`).
 
-## Deploying Your Own Instance
+## Host your own
 
-```bash
-cd apps/server
-npx wrangler login
-npx wrangler d1 create mycelium-db
-# Replace the Worker name, database ID, APP_DOMAIN and routes with your own in wrangler.jsonc
-npx wrangler d1 migrations apply mycelium-db --remote
-cd ../..
-npm run build
-npm run deploy
-```
-
-Set `APP_DOMAIN` and `routes` (`custom_domain: true`) in `apps/server/wrangler.jsonc` to bind your custom domain (e.g. `mycelium.truffle.net`).
+Follow the [self-hosting guide](self-hosting.md) to create separate storage and deploy a Worker.

@@ -124,9 +124,15 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
         page.mouse.click(5, 5)  # Outside the picker even when it opens upwards.
         expect(picker).to_be_hidden()
     check_setup(page)
-    button('How it works').click()
-    check_setup(page.get_by_role('dialog'))
+    nav = page.get_by_role('navigation', name='Primary')
+    expect(nav.get_by_role('link', name='Docs')).to_have_attribute('href', '/docs')
+    nav.get_by_role('button', name='Sign in').click()
+    expect(page.get_by_role('dialog')).to_be_visible()
     page.keyboard.press('Escape')
+    nav.get_by_role('link', name='Docs').click()
+    expect(page.locator('article h1')).to_have_text('Quickstart')
+    check_setup(page.locator('article'))
+    page.goto(base)
 
     # Older browsers may expose only writeText.
     page.reload()

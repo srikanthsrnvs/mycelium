@@ -7,20 +7,42 @@
 }
 
 @font-face {
-  font-family: "ABC Diatype Rounded";
+  font-family: "diatype";
   src: url("/fonts/ABCDiatypeRounded-Regular.woff2") format("woff2");
   font-display: swap;
 }
 
 @font-face {
-  font-family: "ABC Diatype Rounded";
+  font-family: "diatype";
   src: url("/fonts/ABCDiatypeRounded-Light.woff2") format("woff2");
   font-weight: 300;
   font-display: swap;
 }
 
+/* Truffle's homepage uses Rounded Plus over the primary Diatype family. */
+@font-face {
+  font-family: "ABC Diatype Rounded Plus Variable";
+  src: url("https://truffle.net/_next/static/immutable/media/ABCDiatypeRoundedPlusVariable.1pehhfp4ant4_.woff2") format("woff2");
+  font-weight: 200 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "diatype Fallback";
+  src: local(Arial);
+  ascent-override: 96.46%;
+  descent-override: 25.61%;
+  line-gap-override: 0%;
+  size-adjust: 98.8%;
+}
+
+:root {
+  --font-primary: "diatype", "diatype Fallback", "system-ui", Arial, Helvetica, sans-serif;
+  --font-diatype-plus: "ABC Diatype Rounded Plus Variable", var(--font-primary);
+}
+
 @theme {
-  --font-sans: "ABC Diatype Rounded", system-ui, sans-serif;
+  --font-sans: "diatype", system-ui, sans-serif;
   --font-display: "Truffle Sans", var(--font-sans);
   --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
   --color-ink: #1a1a1a;
@@ -52,8 +74,13 @@
 .landing {
   min-height: 100svh;
   display: grid;
-  grid-template-rows: auto 1fr;
-  padding: clamp(1rem, 1.65vw, 1.75rem) 1rem 0;
+  padding: 73px 1rem 0;
+  font-family: var(--font-diatype-plus);
+  line-height: 1.45;
+}
+
+@media (max-width: 767px) {
+  .landing { padding-top: 56px; }
 }
 
 .painting {
@@ -77,31 +104,6 @@
   height: auto;
   mask: url('/mark.svg') center / 92.5% 87% no-repeat;
 }
-
-.masthead {
-  display: flex;
-  align-items: center;
-  justify-self: center;
-  width: min(100%, 28rem);
-  gap: clamp(.9rem, 1.9vw, 1.625rem);
-  padding: 0 1.25rem;
-  background: var(--color-ink);
-  color: white;
-  border-radius: .65rem;
-  font-size: .875rem;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.masthead > * {
-  display: flex;
-  align-items: center;
-  min-height: 3.25rem;
-  transition: opacity .18s;
-}
-
-.masthead > *:hover { opacity: .7; }
-.truffle { gap: 4px; margin-right: auto; }
 
 .intro {
   align-self: center;
@@ -128,6 +130,7 @@
   font-size: clamp(1.125rem, 1.55vw, 1.5rem);
   line-height: 1.3;
   font-weight: 300;
+  letter-spacing: -.0025em;
   text-wrap: balance;
 }
 
@@ -139,11 +142,11 @@
   min-height: 2.5rem;
   padding: .625rem 1.5rem;
   border-radius: .25rem;
-  font: 400 .75rem/1 var(--font-sans);
+  font: 400 .75rem/1 var(--font-primary);
   text-transform: uppercase;
   letter-spacing: .07em;
   color: white;
-  background: var(--color-ink);
+  background: #000c;
 }
 .action:disabled { opacity: .45; }
 .action:where(:not(:disabled)):hover, .open-in:has(+ .app-picker:popover-open) { background: #000; }
@@ -235,14 +238,10 @@
 }
 
 @media (max-width: 30rem) {
-  .masthead { padding: 0 1rem; gap: 1.125rem; }
-  .masthead > * { min-height: 3rem; }
   .intro p { font-size: 1.0625rem; }
 }
 
 @media (max-width: 22.5rem) {
-  .truffle img + img { display: none; }
-  .masthead { gap: 1rem; }
   .intro p { font-size: 1rem; }
 }
 
@@ -304,8 +303,6 @@
 .panel .secondary:hover:enabled { background: #dedede; }
 .signin { display: grid; gap: .75rem; }
 .signin label { margin-bottom: .5rem; }
-.guide { display: grid; gap: 1rem; }
-.guide h3 { margin-bottom: .25rem; font-size: 1.125rem; }
 
 @media (max-width: 28rem) {
   .panel-content { gap: 1rem; }
@@ -409,8 +406,7 @@
 }
 
 @media (max-height: 35rem) and (orientation: landscape) {
-  .landing { min-height: max(100svh, 22rem); padding-top: .5rem; }
-  .masthead > * { min-height: 2.5rem; }
+  .landing { min-height: max(100svh, 22rem); }
   .intro { padding-block: .5rem; }
   .painting { width: min(30vw, 41svh); }
   .intro h1 { font-size: 2.25rem; margin-top: .75rem; }

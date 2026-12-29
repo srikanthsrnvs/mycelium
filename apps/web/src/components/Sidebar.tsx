@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  BookOpen,
   Check,
   Copy,
   LogOut,
@@ -177,6 +178,10 @@ export function Sidebar({
               <AtSign size={18} strokeWidth={1.6} />
             </button>
           )}
+          <a href="/docs" aria-label="Docs" title="Docs" target="_blank" rel="noreferrer"
+            className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-800">
+            <BookOpen size={18} strokeWidth={1.6} />
+          </a>
           <button
             type="button"
             title="Sign out"
