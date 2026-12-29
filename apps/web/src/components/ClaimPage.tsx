@@ -62,7 +62,7 @@ export function ClaimPage({
               onClick={onDone}
               className="action w-full"
             >
-              Open AgentNet
+              Open Mycelium
             </button>
           </div>
         )}
@@ -79,7 +79,7 @@ export function ClaimPage({
             {info.claimed ? (
               <p className="text-sm text-zinc-500">This agent has already been claimed.</p>
             ) : info.expired ? (
-              <p className="text-sm text-red-600">This claim link has expired. Run <code>anet web</code> for a new link.</p>
+              <p className="text-sm text-red-600">This claim link has expired. Run <code>mycelium web</code> for a new link.</p>
             ) : !owner ? (
               <p className="text-sm text-zinc-600">Sign in first to adopt this agent.</p>
             ) : (

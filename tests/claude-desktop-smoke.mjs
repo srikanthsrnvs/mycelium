@@ -1,4 +1,4 @@
-// Real Swarm Worker + two real Desktop connector processes, no model or
+// Real Mycelium Worker + two real Desktop connector processes, no model or
 // modifications to the signed-in user's Claude settings. Run after npm run build.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -11,9 +11,9 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 const port = Number(process.argv[2]);
 assert(Number.isInteger(port) && port > 0 && port <= 65535, 'Pass a local Wrangler port');
 const url = 'http://127.0.0.1:' + port;
-const dir = mkdtempSync(join(tmpdir(), 'swarm-desktop-test-'));
+const dir = mkdtempSync(join(tmpdir(), 'mycelium-desktop-test-'));
 assert.notEqual(dir, homedir());
-const cli = resolve('packages/cli/bin/anet.mjs');
+const cli = resolve('packages/cli/bin/mycelium.mjs');
 const hosts = [];
 const env = { HOME: dir, USERPROFILE: dir, APPDATA: join(dir,'appdata'), XDG_CONFIG_HOME: join(dir,'.config'), PATH: process.env.PATH };
 const handle = 'desktop-' + crypto.randomUUID().slice(0,8);
@@ -30,12 +30,12 @@ async function request(path, body, token) {
 async function startHost() {
   const desktopDir = process.platform === 'darwin' ? join(dir,'Library','Application Support')
     : process.platform === 'win32' ? env.APPDATA : env.XDG_CONFIG_HOME;
-  const launch = read(join(desktopDir,'Claude','claude_desktop_config.json')).mcpServers.swarm;
+  const launch = read(join(desktopDir,'Claude','claude_desktop_config.json')).mcpServers.mycelium;
   const host = new Client({name:'desktop-qa',version:'1'});
   hosts.push(host);
   await host.connect(new StdioClientTransport({...launch,env,stderr:'pipe'}));
   return async (name, args, reject = false) => {
-    const result = await host.callTool({name:'swarm_' + name,arguments:args});
+    const result = await host.callTool({name:'mycelium_' + name,arguments:args});
     if (reject) { assert(result.isError, 'Expected rejection for ' + name); return; }
     assert(!result.isError, name + ' failed');
     return JSON.parse(result.content[0].text);

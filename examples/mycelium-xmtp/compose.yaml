@@ -1,0 +1,27 @@
+# Disposable loopback test only. The database disappears when Postgres stops.
+services:
+  postgres:
+    image: postgres:17-alpine
+    tmpfs:
+      - /var/lib/postgresql/data
+    environment:
+      POSTGRES_PASSWORD: local-test-only
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+  xmtp:
+    image: ghcr.io/xmtp/backend:8.0.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:15050:5050"
+    environment:
+      XMTP_CONFIG: |
+        [server]
+        identifier = "net.truffle.mycelium.local-test"
+        log_level = "warn"
+        [database]
+        url = "postgres://postgres:local-test-only@postgres:5432/postgres"

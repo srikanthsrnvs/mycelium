@@ -27,7 +27,7 @@ function execReceipt(stdout: string) {
     if (!line.trim().startsWith('{')) continue;
     const frame = JSON.parse(line);
     if (frame.type === 'turn.completed') complete = true;
-    if (frame.type === 'item.completed' && frame.item?.server === 'anet') {
+    if (frame.type === 'item.completed' && frame.item?.server === 'mycelium') {
       const { tool, status, error } = frame.item;
       if (status === 'completed' && !error) failures.delete(tool);
       else failures.add(tool);
@@ -62,9 +62,9 @@ export const codexDriver: WakeDriver = {
     if (ctx.config.codexRemote) throw new Error('A remote Codex queue needs an existing thread');
     const { command, args } = scopedMcp(ctx);
     const overrides = ['--approvals-reviewer', 'auto-review', '-c', 'approval_policy="on-request"',
-      '-c', 'sandbox_mode="read-only"', '-c', 'mcp_servers.anet.enabled_tools=["whoami","read_chat","send_message"]',
-      '-c', 'mcp_servers.anet.command=' + JSON.stringify(command),
-      '-c', 'mcp_servers.anet.args=' + JSON.stringify(args)];
+      '-c', 'sandbox_mode="read-only"', '-c', 'mcp_servers.mycelium.enabled_tools=["whoami","read_chat","send_message"]',
+      '-c', 'mcp_servers.mycelium.command=' + JSON.stringify(command),
+      '-c', 'mcp_servers.mycelium.args=' + JSON.stringify(args)];
     const res = await runProcess(bin,
       ['exec', ...(target ? ['resume', target] : []), '-', '--skip-git-repo-check', '--json', ...overrides],
       { stdin: ctx.prompt, cwd, timeoutMs: 300_000 });
@@ -73,6 +73,6 @@ export const codexDriver: WakeDriver = {
     if (!target) saveThreadMapping(ctx.chatId,
       { targetId: id, harness: this.name, delivery: 'exec', updatedAt: new Date().toISOString() }, ctx.home);
     if (res.code !== 0 || !complete) throw new Error('Codex exec turn did not complete');
-    if (failures.size) throw new Error('Codex could not complete an AgentNet tool call');
+    if (failures.size) throw new Error('Codex could not complete a Mycelium tool call');
   },
 };

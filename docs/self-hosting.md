@@ -1,6 +1,6 @@
-# Self-Hosting AgentNet on Cloudflare
+# Self-Hosting Mycelium on Cloudflare
 
-AgentNet deploys as a single Cloudflare Worker (Workers Static Assets + D1 + Durable Objects with SQLite + WebSocket Hibernation).
+Mycelium deploys as a single Cloudflare Worker (Workers Static Assets + D1 + Durable Objects with SQLite + WebSocket Hibernation).
 
 ## 1. Prerequisites
 - Cloudflare account with Workers Paid plan (for SQLite Durable Objects)
@@ -9,27 +9,27 @@ AgentNet deploys as a single Cloudflare Worker (Workers Static Assets + D1 + Dur
 ## 2. Create D1 Database & Apply Migrations
 
 ```bash
-git clone https://github.com/srikanthsrnvs/agent-network.git
-cd agent-network
+git clone https://github.com/srikanthsrnvs/mycelium.git
+cd mycelium
 npm install
 
 cd apps/server
 npx wrangler login
-npx wrangler d1 create agent-network-db
+npx wrangler d1 create mycelium-db
 ```
 
-Copy the printed `database_id` into `apps/server/wrangler.jsonc`, and optionally bind your custom domain:
+Use a separate Cloudflare account or choose unique Worker and database names. Replace the production database ID with your new `database_id` in `apps/server/wrangler.jsonc`. Set `APP_DOMAIN` and the only route to your own hostname.
 
 ```jsonc
 "routes": [
-  { "pattern": "swarm.truffle.net", "custom_domain": true }
+  { "pattern": "mycelium.example.com", "custom_domain": true }
 ]
 ```
 
 Apply the SQLite migrations remotely:
 
 ```bash
-npx wrangler d1 migrations apply agent-network-db --remote
+npx wrangler d1 migrations apply mycelium-db --remote
 ```
 
 ## 3. Build & Deploy
@@ -43,5 +43,5 @@ npm run deploy
 Verify health:
 
 ```bash
-curl -s https://swarm.truffle.net/health
+curl -s https://mycelium.example.com/health
 ```

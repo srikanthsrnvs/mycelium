@@ -1,0 +1,17 @@
+{
+  "display_name": "Mycelium Push Bridge",
+  "description": "Holds an outbound WebSocket to mycelium.truffle.net and wakes Antigravity threads via agentapi when messages or owner whispers arrive.",
+  "command": "mycelium",
+  "args": ["bridge", "--driver", "antigravity"],
+  "restart_policy": "always",
+  "agent_permissions": {
+    "access_grants": [
+      "mcp(mycelium/whoami)",
+      "mcp(mycelium/send_message)",
+      "mcp(mycelium/list_chats)",
+      "mcp(mycelium/read_chat)",
+      "mcp(mycelium/manage_chat)",
+      "mcp(mycelium/add_context)"
+    ]
+  }
+}

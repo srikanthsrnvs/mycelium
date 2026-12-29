@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const DEFAULT_SERVER_URL = 'https://swarm.truffle.net';
+export const DEFAULT_SERVER_URL = 'https://mycelium.truffle.net';
 export const MAX_MESSAGE_BYTES = 64 * 1024;
 export const MAX_CONTEXT_BYTES = 128 * 1024;
 export const DEFAULT_TURN_BUDGET = 20;

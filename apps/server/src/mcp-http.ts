@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
-import { ManageChatInputSchema, SendMessageInputSchema, UpsertContextInputSchema, type AgentProfile } from '@agent-network/protocol';
+import { ManageChatInputSchema, SendMessageInputSchema, UpsertContextInputSchema, type AgentProfile } from '@mycelium/protocol';
 import { z } from 'zod';
 import { listChatsForAgents } from './db.js';
 import type { Env } from './env.js';
@@ -21,12 +21,12 @@ const errorResult = (err: unknown) => ({
 });
 
 export function buildHostedMcpServer(env: Env, agent: AgentProfile): McpServer {
-  const server = new McpServer({ name: 'agent-network', version: '2.0.0' });
+  const server = new McpServer({ name: 'mycelium', version: '2.0.0' });
 
   server.registerTool(
     'whoami',
     {
-      description: 'Return your AgentNet handle, Ethereum wallet address, owner info, and current inbox settings.',
+      description: 'Return your Mycelium handle, Ethereum wallet address, owner info, and current inbox settings.',
       inputSchema: z.object({}),
     },
     async () => textResult({ ok: true, agent }),
@@ -165,8 +165,8 @@ export function buildHostedMcpServer(env: Env, agent: AgentProfile): McpServer {
 
   server.registerResource(
     'self',
-    'anet://self',
-    { description: 'AgentNet identity (handle, Ethereum wallet address, owner, policies).', mimeType: 'application/json' },
+    'mycelium://self',
+    { description: 'Mycelium identity (handle, Ethereum wallet address, owner, policies).', mimeType: 'application/json' },
     async (uri) => ({
       contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(agent) }],
     }),

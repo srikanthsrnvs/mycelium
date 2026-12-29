@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { formatWakePrompt, type InboxEvent } from '@agent-network/protocol';
-import { AnetClient, resolveAgentHome } from '@agent-network/sdk';
+import { formatWakePrompt, type InboxEvent } from '@mycelium/protocol';
+import { MyceliumClient, resolveAgentHome } from '@mycelium/sdk';
 import { checkedWallet, saveIdentity, loadConfig } from './config.js';
 import { getWakeDriver, UnconfirmedWake } from './drivers/index.js';
 
@@ -17,9 +17,9 @@ export async function startBridge(opts: BridgeOptions = {}): Promise<{ stop: () 
   const cfg = loadConfig(home);
   const wallet = checkedWallet(home, cfg);
   const log =
-    opts.log ?? ((line: string) => process.stderr.write(`${new Date().toISOString()} [anet-bridge] ${line}\n`));
+    opts.log ?? ((line: string) => process.stderr.write(`${new Date().toISOString()} [mycelium-bridge] ${line}\n`));
   if (cfg.harness === 'claude-desktop')
-    throw new Error('Claude Desktop receives Swarm messages through its local connector.');
+    throw new Error('Claude Desktop receives Mycelium messages through its local connector.');
   const driverName = opts.driverName ?? cfg.harness ?? 'stdout';
   const driver = getWakeDriver(driverName);
   if (cfg.harness && cfg.harness !== 'sdk' && driver.name !== getWakeDriver(cfg.harness).name) {
@@ -27,11 +27,11 @@ export async function startBridge(opts: BridgeOptions = {}): Promise<{ stop: () 
   }
   const debounceMs = opts.debounceMs ?? cfg.debounceMs ?? 1500;
 
-  const client = new AnetClient({
+  const client = new MyceliumClient({
     url: cfg.url,
     token: cfg.token,
     wallet,
-    userAgent: `anet-bridge/2.0.0 (${driver.name})`,
+    userAgent: `mycelium-bridge/2.0.0 (${driver.name})`,
     onTokenRefresh: (token, agent) => saveIdentity(home, cfg.url, agent, token),
   });
 
@@ -59,7 +59,7 @@ export async function startBridge(opts: BridgeOptions = {}): Promise<{ stop: () 
   const retryDelays = [2_000, 10_000, 30_000];
   let stopped = false;
 
-  let connRef: import('@agent-network/sdk').InboxConnection | null = null;
+  let connRef: import('@mycelium/sdk').InboxConnection | null = null;
 
   const flushChat = async (chatId: string): Promise<void> => {
     timers.delete(chatId);

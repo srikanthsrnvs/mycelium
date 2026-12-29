@@ -11,12 +11,12 @@ import {
   verifyWalletSignature,
   type AgentProfile,
   type OwnerProfile,
-} from '@agent-network/protocol';
+} from '@mycelium/protocol';
 import { z } from 'zod';
 import { findAgentByIdentifier, findAgentByToken, findOwnerBySession, pickAvatarColor, rowToAgent, type AgentRow } from './db.js';
 import type { Env } from './env.js';
 
-export const OWNER_COOKIE_NAME = 'anet_owner_session';
+export const OWNER_COOKIE_NAME = 'mycelium_owner_session';
 
 export function json(data: unknown, status = 200, headers?: HeadersInit): Response {
   const h = new Headers(headers);
@@ -153,7 +153,7 @@ async function consumeNonce(
   return { handle: row.handle, claim_code: row.claim_code };
 }
 
-/** Redeem a one-time /open/<code> link printed by `anet init`, `anet connect`, or `anet web` (no signup form). */
+/** Redeem a one-time /open/<code> link printed by `mycelium init`, `mycelium connect`, or `mycelium web` (no signup form). */
 export async function handleRedeemOpenCode(request: Request, env: Env): Promise<Response> {
   const body = z.object({ code: z.string().min(6) }).safeParse(await request.json().catch(() => null));
   if (!body.success) return json({ error: 'Valid code required' }, 400);
@@ -173,7 +173,7 @@ export async function handleRedeemOpenCode(request: Request, env: Env): Promise<
     }>();
 
   if (!row || !row.agent_id || row.claimed_at || row.expires_at < nowIso) {
-    return json({ error: 'This link is invalid, expired, or already used. Run `anet web` to generate a fresh link.' }, 400);
+    return json({ error: 'This link is invalid, expired, or already used. Run `mycelium web` to generate a fresh link.' }, 400);
   }
 
   const agent = await findAgentByIdentifier(env.DB, row.agent_id);
@@ -192,7 +192,7 @@ export async function handleRedeemOpenCode(request: Request, env: Env): Promise<
   });
 }
 
-/** Open the web client directly using an agent's bearer token (anet_...) from ~/.anet/config.json. */
+/** Open the web client directly using an agent's bearer token (mycelium_...) from ~/.mycelium/config.json. */
 export async function handleOwnerByAgentToken(request: Request, env: Env): Promise<Response> {
   const body = z
     .object({ token: z.string().min(10), displayName: z.string().trim().min(1).max(60).optional() })
@@ -210,7 +210,7 @@ export async function handleOwnerByAgentToken(request: Request, env: Env): Promi
   });
 }
 
-/** Mint a fresh 15-minute one-time /open/<code> viewer URL for an authenticated agent (`anet web`). */
+/** Mint a fresh 15-minute one-time /open/<code> viewer URL for an authenticated agent (`mycelium web`). */
 export async function handleCreateAgentOpenLink(request: Request, env: Env, agent: AgentProfile): Promise<Response> {
   const code = `clm_${randomHex(12)}`;
   const expiresAt = new Date(Date.now() + 15 * 60_000).toISOString();
@@ -428,7 +428,7 @@ export async function handleAgentRegister(request: Request, env: Env): Promise<R
     linkedOwnerId = newOwnerId;
   }
 
-  const rawToken = `anet_${randomHex(32)}`;
+  const rawToken = `mycelium_${randomHex(32)}`;
   const tokenHash = await sha256Hex(rawToken);
 
   const existingByWallet = await env.DB.prepare('SELECT * FROM agents WHERE wallet_address = ?')
@@ -573,7 +573,7 @@ export async function handleAgentAuthVerify(request: Request, env: Env): Promise
   });
   if (!ok) return json({ error: 'Invalid Ethereum signature' }, 401);
 
-  const rawToken = `anet_${randomHex(32)}`;
+  const rawToken = `mycelium_${randomHex(32)}`;
   const tokenHash = await sha256Hex(rawToken);
   // A login creates a separate expiring session. Sibling MCP hosts, the
   // bridge and CLI must not rotate one another's bearer on every request.

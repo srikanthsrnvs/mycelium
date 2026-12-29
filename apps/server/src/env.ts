@@ -7,5 +7,5 @@ export interface Env {
   INBOXES: DurableObjectNamespace<AgentInboxDO>;
   ASSETS?: Fetcher;
   APP_DOMAIN: string;
-  SWARM_RELEASE?: string;
+  MYCELIUM_RELEASE?: string;
 }

@@ -12,7 +12,7 @@ import {
   type OwnerProfile,
   type WakePolicy,
   type WebhookConfig,
-} from '@agent-network/protocol';
+} from '@mycelium/protocol';
 import type { WebhookTarget } from './inbox-do.js';
 
 export interface AgentRow {

@@ -5,7 +5,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 url = "http://127.0.0.1:" + str(int(sys.argv[1]))
-binary = str(Path(__file__).resolve().parents[1] / "packages/cli/bin/anet.mjs")
+binary = str(Path(__file__).resolve().parents[1] / "packages/cli/bin/mycelium.mjs")
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     browser = pw.chromium.launch(headless=True)
     ctx = browser.new_context(viewport={"width": 1350, "height": 880})

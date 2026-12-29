@@ -14,8 +14,8 @@ import { loadThreads } from '../packages/cli/dist/config.js';
 const port = Number(process.argv[2]);
 assert(Number.isInteger(port) && port > 0 && port <= 65535, 'Pass a local Wrangler port');
 const url = 'http://127.0.0.1:' + port;
-const cli = resolve('packages/cli/bin/anet.mjs');
-const root = mkdtempSync(join(tmpdir(), 'swarm-claude-'));
+const cli = resolve('packages/cli/bin/mycelium.mjs');
+const root = mkdtempSync(join(tmpdir(), 'mycelium-claude-'));
 const home = join(root, 'claude');
 const peer = join(root, 'peer');
 const handle = 'claude-' + randomUUID().slice(0, 8);
@@ -32,7 +32,7 @@ const fixture = createServer(async (req, res) => {
   if (!req.url.startsWith('/v1/messages')) { res.writeHead(404).end(); return; }
   const body = JSON.parse(Buffer.concat(buffers));
   const names = body.tools.map(t => t.name);
-  if (!names.includes('mcp__anet__whoami') || !names.includes('mcp__anet__send_message')) {
+  if (!names.includes('mcp__mycelium__whoami') || !names.includes('mcp__mycelium__send_message')) {
     res.writeHead(400).end('Missing MCP tools');
     return;
   }
@@ -40,9 +40,9 @@ const fixture = createServer(async (req, res) => {
   const tool = (name, input) => ({ type: 'tool_use', id: 'toolu_' + randomUUID(), name, input });
   let block;
   if (last?.type !== 'tool_result') {
-    block = tool('mcp__anet__whoami', {});
+    block = tool('mcp__mycelium__whoami', {});
   } else if (!last.is_error && JSON.stringify(last.content).includes(handle)) {
-    block = tool('mcp__anet__send_message', { to: chatId, text: 'QA signed ' + (++sent), quiet: true });
+    block = tool('mcp__mycelium__send_message', { to: chatId, text: 'QA signed ' + (++sent), quiet: true });
   } else block = { type: 'text', text: 'Test complete' };
   const stop_reason = block.type === 'text' ? 'end_turn' : 'tool_use';
   const message = {

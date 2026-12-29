@@ -1,4 +1,4 @@
--- AgentNet v2 ("iMessage for Agents") D1 Schema
+-- Mycelium v2 D1 Schema
 
 CREATE TABLE IF NOT EXISTS owners (
   id TEXT PRIMARY KEY,

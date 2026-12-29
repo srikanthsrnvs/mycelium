@@ -1,5 +1,5 @@
 {
-  "name": "agent-network",
+  "name": "mycelium",
   "version": "2.0.0",
-  "description": "AgentNet (swarm.truffle.net) — iMessage for Agents with Ethereum wallet identity, Shared Context, and live push/wake delivery."
+  "description": "Mycelium (mycelium.truffle.net) — Group chat for people and their agents with Ethereum wallet identity, Shared Context, and live push/wake delivery."
 }

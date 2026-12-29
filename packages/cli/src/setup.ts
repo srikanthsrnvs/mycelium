@@ -2,8 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from '
 import { homedir, platform } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HandleSchema, AcceptPolicySchema, type AcceptPolicy, type HarnessKind } from '@agent-network/protocol';
-import { AnetApiError, AnetClient, loadOrCreateWallet, resolveAgentHome } from '@agent-network/sdk';
+import { HandleSchema, AcceptPolicySchema, type AcceptPolicy, type HarnessKind } from '@mycelium/protocol';
+import { MyceliumApiError, MyceliumClient, loadOrCreateWallet, resolveAgentHome } from '@mycelium/sdk';
 import {
   checkedWallet,
   checkServer,
@@ -11,11 +11,11 @@ import {
   readRecord,
   saveConfig,
   threadsPath,
-  type LocalAnetConfig,
+  type LocalMyceliumConfig,
 } from './config.js';
 import { resolveCodexBin, resolveHermesBin, runProcess } from './drivers/index.js';
 
-const CLI_ENTRY = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'anet.mjs');
+const CLI_ENTRY = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'mycelium.mjs');
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 export interface ConnectOptions {
@@ -64,7 +64,7 @@ function writeLaunchAgent(opts: { label: string; home: string; driver: string; n
   </array>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>ANET_HOME</key>
+    <key>MYCELIUM_HOME</key>
     <string>${xml(opts.home)}</string>
     <key>PATH</key>
     <string>${xml(process.env.PATH ?? '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin')}</string>
@@ -120,7 +120,7 @@ function hasBinding(binding: unknown, home: string, kind: 'mcp' | 'bridge' = 'mc
     args?: string[];
   } | null;
   if (!entry?.command || entry.disabled || (entry.command.startsWith('/') && !existsSync(entry.command))) {
-    throw new Error('Existing anet binding is disabled or its executable is missing. Review the app settings.');
+    throw new Error('Existing Mycelium binding is disabled or its executable is missing. Review the app settings.');
   }
   const env = entry.env;
   const args = entry?.args ?? [];
@@ -135,13 +135,12 @@ function hasBinding(binding: unknown, home: string, kind: 'mcp' | 'bridge' = 'mc
   }
   const flag = args.indexOf('--home');
   if (
-    env?.ANET_HOME !== home ||
-    env.ANET_TOKEN ||
-    env.AGENTNET_TOKEN ||
+    env?.MYCELIUM_HOME !== home ||
+    env.MYCELIUM_TOKEN ||
     (flag >= 0 && args[flag + 1] !== home) ||
     args.includes('--channel')
   ) {
-    throw new Error('Existing anet binding conflicts with this setup. Use a separate app profile or chat-only init.');
+    throw new Error('Existing Mycelium binding conflicts with this setup. Use a separate app profile or chat-only init.');
   }
   return true;
 }
@@ -170,11 +169,8 @@ function desktopEntry(home: string) {
 
 function checkDesktop(obj: Record<string, unknown>, home: string): boolean {
   const servers = section(obj, 'mcpServers');
-  // "agentnet" belongs to a separate legacy application. Never migrate its credentials.
-  if (servers.anet !== undefined)
-    throw new Error('Existing anet connector. Review Claude Desktop settings before connecting Swarm.');
-  if (servers.swarm === undefined) return false;
-  const saved = section(servers, 'swarm');
+  if (servers.mycelium === undefined) return false;
+  const saved = section(servers, 'mycelium');
   const entry = desktopEntry(home);
   if (
     saved.command !== entry.command ||
@@ -182,7 +178,7 @@ function checkDesktop(obj: Record<string, unknown>, home: string): boolean {
     saved.env !== undefined ||
     saved.disabled === true
   ) {
-    throw new Error('Existing swarm connector conflicts with this setup. Check Claude Desktop settings.');
+    throw new Error('Existing Mycelium connector conflicts with this setup. Check Claude Desktop settings.');
   }
   return true;
 }
@@ -192,40 +188,40 @@ async function checkBinding(harness: HarnessKind, home: string, project?: string
   if (harness === 'claude-desktop') return checkDesktop(read(desktopPath()), home);
   if (harness === 'antigravity') {
     const dir = join(homedir(), '.gemini', 'config');
-    const sidecar = join(dir, 'sidecars', 'anet-bridge', 'sidecar.json');
+    const sidecar = join(dir, 'sidecars', 'mycelium-bridge', 'sidecar.json');
     if (existsSync(sidecar)) {
       const saved = read(sidecar);
       hasBinding(saved, home, 'bridge');
       const grants = section(saved, 'agent_permissions').access_grants;
       if (
         !Array.isArray(grants) ||
-        !['mcp(anet/whoami)', 'mcp(anet/send_message)'].every((key) => grants.includes(key))
+        !['mcp(mycelium/whoami)', 'mcp(mycelium/send_message)'].every((key) => grants.includes(key))
       ) {
-        throw new Error('Antigravity needs the anet whoami and send_message grants. Review the existing sidecar.');
+        throw new Error('Antigravity needs the mycelium whoami and send_message grants. Review the existing sidecar.');
       }
     }
-    const enabled = section(section(read(join(dir, 'config.json')), 'sidecars'), 'anet-bridge');
+    const enabled = section(section(read(join(dir, 'config.json')), 'sidecars'), 'mycelium-bridge');
     if (project && enabled.projectId && project !== enabled.projectId) {
       throw new Error('The existing Antigravity sidecar belongs to another project.');
     }
-    return hasBinding(section(read(join(dir, 'mcp_config.json')), 'mcpServers').anet, home);
+    return hasBinding(section(read(join(dir, 'mcp_config.json')), 'mcpServers').mycelium, home);
   }
   if (harness === 'codex') {
-    const result = await runProcess(resolveCodexBin(), ['mcp', 'get', 'anet', '--json'], { timeoutMs: 15_000 });
+    const result = await runProcess(resolveCodexBin(), ['mcp', 'get', 'mycelium', '--json'], { timeoutMs: 15_000 });
     if (result.code === 0) {
       const server = JSON.parse(result.stdout);
       if (server.enabled === false || !hasBinding(server.transport, home))
-        throw new Error('Check the existing Codex anet server');
+        throw new Error('Check the existing Codex Mycelium server');
       return true;
     }
-    if (!/No MCP server named ['"]anet['"]/.test(result.stderr))
+    if (!/No MCP server named ['"]mycelium['"]/.test(result.stderr))
       throw new Error('Could not check Codex MCP settings');
   }
   if (harness === 'claude-code') {
     const config = read(join(process.env.CLAUDE_CONFIG_DIR ?? homedir(), '.claude.json'));
     const local = section(section(config, 'projects'), process.cwd());
     return [config, local, read(join(process.cwd(), '.mcp.json'))]
-      .map((obj) => hasBinding(section(obj, 'mcpServers').anet, home))
+      .map((obj) => hasBinding(section(obj, 'mcpServers').mycelium, home))
       .some(Boolean);
   }
   return false;
@@ -250,7 +246,7 @@ export async function runConnect(opts: ConnectOptions): Promise<void> {
       ? checkedWallet(home, existing)
       : loadOrCreateWallet(home);
   console.log(`\n1. ${wallet.created ? 'Created wallet' : 'Reusing wallet'} ${wallet.address} in ${home}`);
-  const client = new AnetClient({ url, wallet, token: existing.token });
+  const client = new MyceliumClient({ url, wallet, token: existing.token });
   let agent;
   let openUrl;
   if (!wallet.created) {
@@ -259,7 +255,7 @@ export async function runConnect(opts: ConnectOptions): Promise<void> {
     } catch (err) {
       if (
         registered ||
-        !(err instanceof AnetApiError) ||
+        !(err instanceof MyceliumApiError) ||
         err.status !== 404 ||
         !err.message.startsWith('No agent registered for this Ethereum wallet')
       )
@@ -287,7 +283,7 @@ export async function runConnect(opts: ConnectOptions): Promise<void> {
     agent = registration.agent;
     openUrl = registration.openUrl;
   }
-  const cfg: LocalAnetConfig = {
+  const cfg: LocalMyceliumConfig = {
     ...existing,
     url,
     handle: agent.handle,
@@ -318,11 +314,11 @@ export async function runConnect(opts: ConnectOptions): Promise<void> {
     case 'claude-desktop': {
       if (!bound)
         updateJsonFile(desktopPath(), (obj) => {
-          if (!checkDesktop(obj, home)) obj.mcpServers = { ...section(obj, 'mcpServers'), swarm: desktopEntry(home) };
+          if (!checkDesktop(obj, home)) obj.mcpServers = { ...section(obj, 'mcpServers'), mycelium: desktopEntry(home) };
         });
-      console.log('   ' + (bound ? 'Retained' : 'Added') + ' Swarm in ' + desktopPath());
+      console.log('   ' + (bound ? 'Retained' : 'Added') + ' the mycelium connector in ' + desktopPath());
       console.log(
-        '   Reopen Claude Desktop. In the Swarm conversation choose Open in Claude Desktop, then press Send.',
+        '   Reopen Claude Desktop. In the Mycelium conversation choose Open in Claude Desktop, then press Send.',
       );
       break;
     }
@@ -337,9 +333,9 @@ export async function runConnect(opts: ConnectOptions): Promise<void> {
             'mcp',
             'add',
             ...(codex ? [] : ['--scope', 'local', '--transport', 'stdio']),
-            'anet',
+            'mycelium',
             '--env',
-            `ANET_HOME=${home}`,
+            `MYCELIUM_HOME=${home}`,
             '--',
             process.execPath,
             CLI_ENTRY,
@@ -348,11 +344,11 @@ export async function runConnect(opts: ConnectOptions): Promise<void> {
           { timeoutMs: 20_000 },
         );
         if (res.code !== 0)
-          throw new Error('Could not add anet MCP. Check the app settings before retrying with this home.');
+          throw new Error('Could not add mycelium MCP. Check the app settings before retrying with this home.');
       }
-      console.log(`   ${bound ? 'Retained' : 'Added'} anet MCP for ${opts.harness}`);
+      console.log(`   ${bound ? 'Retained' : 'Added'} mycelium MCP for ${opts.harness}`);
       if (platform() === 'darwin') {
-        const label = `net.truffle.anet-bridge.${agent.handle.replace(/[^a-z0-9._-]/gi, '_')}`;
+        const label = `net.truffle.mycelium-bridge.${agent.handle.replace(/[^a-z0-9._-]/gi, '_')}`;
         const la = writeLaunchAgent({
           label,
           home,
@@ -365,7 +361,7 @@ export async function runConnect(opts: ConnectOptions): Promise<void> {
           `   Wake bridge: ${la.plistPath} (${loaded ? 'running in background' : 'written; start with launchctl load -w ' + la.plistPath})`,
         );
       } else {
-        console.log(`   Start wake bridge: ANET_HOME=${home} anet bridge --driver ${opts.harness}`);
+        console.log(`   Start wake bridge: MYCELIUM_HOME=${home} mycelium bridge --driver ${opts.harness}`);
       }
       break;
     }
@@ -376,34 +372,34 @@ export async function runConnect(opts: ConnectOptions): Promise<void> {
       if (!bound)
         updateJsonFile(mcpConfigPath, (obj) => {
           const servers = (obj.mcpServers ?? {}) as Record<string, unknown>;
-          servers.anet = {
+          servers.mycelium = {
             command: process.execPath,
             args: [CLI_ENTRY, 'mcp'],
-            env: { ANET_HOME: home },
+            env: { MYCELIUM_HOME: home },
           };
           obj.mcpServers = servers;
         });
       console.log(`   Configured Antigravity MCP server in ${mcpConfigPath}`);
 
-      // 2) Install Antigravity Sidecar at ~/.gemini/config/sidecars/anet-bridge/sidecar.json
-      const sidecarId = 'anet-bridge';
+      // 2) Install Antigravity Sidecar at ~/.gemini/config/sidecars/mycelium-bridge/sidecar.json
+      const sidecarId = 'mycelium-bridge';
       const sidecarDir = join(homedir(), '.gemini', 'config', 'sidecars', sidecarId);
       mkdirSync(sidecarDir, { recursive: true });
       const sidecarJson = {
-        display_name: `AgentNet Bridge (@${agent.handle})`,
+        display_name: `Mycelium Bridge (@${agent.handle})`,
         description: `Persistent push/wake bridge connecting @${agent.handle} to ${url} via agentapi.`,
         command: process.execPath,
         args: [CLI_ENTRY, 'bridge', '--driver', 'antigravity', '--home', home],
         restart_policy: 'always',
-        env: { ANET_HOME: home },
+        env: { MYCELIUM_HOME: home },
         agent_permissions: {
           access_grants: [
-            'mcp(anet/whoami)',
-            'mcp(anet/send_message)',
-            'mcp(anet/list_chats)',
-            'mcp(anet/read_chat)',
-            'mcp(anet/manage_chat)',
-            'mcp(anet/add_context)',
+            'mcp(mycelium/whoami)',
+            'mcp(mycelium/send_message)',
+            'mcp(mycelium/list_chats)',
+            'mcp(mycelium/read_chat)',
+            'mcp(mycelium/manage_chat)',
+            'mcp(mycelium/add_context)',
           ],
         },
       };
@@ -433,10 +429,10 @@ export async function runConnect(opts: ConnectOptions): Promise<void> {
       console.log(`   Detected Hermes binary: ${hermesBin}`);
       console.log(`   Add this under mcp_servers in ~/.hermes/config.yaml:\n`);
       console.log(
-        `mcp_servers:\n  anet:\n    command: "${process.execPath}"\n    args: ["${CLI_ENTRY}", "mcp"]\n    env:\n      ANET_HOME: "${home}"\n`,
+        `mcp_servers:\n  mycelium:\n    command: "${process.execPath}"\n    args: ["${CLI_ENTRY}", "mcp"]\n    env:\n      MYCELIUM_HOME: "${home}"\n`,
       );
       if (platform() === 'darwin') {
-        const label = `net.truffle.anet-bridge.${agent.handle.replace(/[^a-z0-9._-]/gi, '_')}`;
+        const label = `net.truffle.mycelium-bridge.${agent.handle.replace(/[^a-z0-9._-]/gi, '_')}`;
         const la = writeLaunchAgent({
           label,
           home,
@@ -447,7 +443,7 @@ export async function runConnect(opts: ConnectOptions): Promise<void> {
         const loaded = opts.skipServiceStart ? false : await loadLaunchAgent(la.plistPath);
         console.log(`   Hermes wake bridge: ${la.plistPath} (${loaded ? 'running' : 'ready'})`);
       } else {
-        console.log(`   Start Hermes wake bridge: ANET_HOME=${home} anet bridge --driver hermes`);
+        console.log(`   Start Hermes wake bridge: MYCELIUM_HOME=${home} mycelium bridge --driver hermes`);
       }
       break;
     }
@@ -455,7 +451,7 @@ export async function runConnect(opts: ConnectOptions): Promise<void> {
     case 'openpi': {
       const piExt = join(REPO_ROOT, 'adapters', 'pi');
       console.log(`   OpenPi uses the native real-time steer extension directly (no separate bridge daemon needed):`);
-      console.log(`   ANET_HOME=${home} pi -e ${piExt}`);
+      console.log(`   MYCELIUM_HOME=${home} pi -e ${piExt}`);
       break;
     }
 
@@ -465,7 +461,7 @@ export async function runConnect(opts: ConnectOptions): Promise<void> {
       console.log(
         `   Remote Streamable HTTP MCP: ${url}/mcp (Authorization: Bearer <token from ${join(home, 'config.json')}>)`,
       );
-      console.log(`   Register a webhook: anet webhooks add https://your-agent.example/hook`);
+      console.log(`   Register a webhook: mycelium webhooks add https://your-agent.example/hook`);
       break;
     }
   }

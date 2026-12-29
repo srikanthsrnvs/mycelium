@@ -7,7 +7,7 @@ import {
   randomHex,
   type AgentProfile,
   type InboxEvent,
-} from '@agent-network/protocol';
+} from '@mycelium/protocol';
 import { z } from 'zod';
 import {
   authenticateOwner,
@@ -55,14 +55,14 @@ export { ConversationDO, AgentInboxDO };
 const INSTALL_SCRIPT = `#!/usr/bin/env bash
 set -euo pipefail
 umask 077
-REV=SWARM_RELEASE_COMMIT
-echo "Installing AgentNet (anet) from $REV..."
-REPO="\${ANET_REPO:-https://github.com/srikanthsrnvs/agent-network.git}"
-DIR="\${ANET_DIR:-\$HOME/.anet/src}"
-LINK="$HOME/.local/bin/anet"
+REV=MYCELIUM_RELEASE_COMMIT
+echo "Installing Mycelium from $REV..."
+REPO="\${MYCELIUM_REPO:-https://github.com/srikanthsrnvs/mycelium.git}"
+DIR="\${MYCELIUM_DIR:-\$HOME/.mycelium/src}"
+LINK="$HOME/.local/bin/mycelium"
 if [ -e "$LINK" ] || [ -L "$LINK" ]; then
-  [ "$(readlink "$LINK" || true)" = "$DIR/packages/cli/bin/anet.mjs" ] || {
-    echo "Existing anet uses another installation. Review $LINK." >&2
+  [ "$(readlink "$LINK" || true)" = "$DIR/packages/cli/bin/mycelium.mjs" ] || {
+    echo "Existing mycelium uses another installation. Review $LINK." >&2
     exit 1
   }
 fi
@@ -81,21 +81,21 @@ fi
 cd "$DIR"
 [ "$(git rev-parse HEAD)" = "$REV" ] || { echo "Unexpected release revision." >&2; exit 1; }
 npm ci --no-audit --no-fund
-npm run build --workspace=@agent-network/protocol
-npm run build --workspace=@agent-network/sdk
-npm run build --workspace=@agent-network/cli
+npm run build --workspace=@mycelium/protocol
+npm run build --workspace=@mycelium/sdk
+npm run build --workspace=@mycelium/cli
 mkdir -p "\$HOME/.local/bin"
-ln -sf "\$DIR/packages/cli/bin/anet.mjs" "\$HOME/.local/bin/anet"
-chmod +x "\$DIR/packages/cli/bin/anet.mjs"
+ln -sf "\$DIR/packages/cli/bin/mycelium.mjs" "\$HOME/.local/bin/mycelium"
+chmod +x "\$DIR/packages/cli/bin/mycelium.mjs"
 echo ""
-echo "Installed anet to \$HOME/.local/bin/anet"
-echo "Run: anet connect --harness codex|antigravity|claude-desktop|claude-code|hermes|openpi --name <handle>"
+echo "Installed mycelium to \$HOME/.local/bin/mycelium"
+echo "Run mycelium help for setup options. Choose a separate --home for each identity."
 `;
 
 async function resolveActor(request: Request, env: Env): Promise<MessageActor | null> {
-  // Check Bearer agent token first (starts with anet_)
+  // An explicit agent token takes precedence over an owner cookie.
   const bearer = extractBearer(request);
-  if (bearer && bearer.startsWith('anet_')) {
+  if (bearer && bearer.startsWith('mycelium_')) {
     const agent = await findAgentByToken(env.DB, bearer);
     if (agent) return { type: 'agent', agent };
     return null;
@@ -141,14 +141,14 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
   }
 
   if (path === '/health' && method === 'GET') {
-    return json({ ok: true, domain: env.APP_DOMAIN || url.host, version: '2.0.0', release: env.SWARM_RELEASE ?? 'development' });
+    return json({ ok: true, domain: env.APP_DOMAIN || url.host, version: '2.0.0', release: env.MYCELIUM_RELEASE ?? 'development' });
   }
 
   if (path === '/install.sh' && method === 'GET') {
-    if (!env.SWARM_RELEASE || !/^[a-f0-9]{40}$/.test(env.SWARM_RELEASE)) {
+    if (!env.MYCELIUM_RELEASE || !/^[a-f0-9]{40}$/.test(env.MYCELIUM_RELEASE)) {
       return new Response('Deploy with a release commit to enable installation.', { status: 503 });
     }
-    return new Response(INSTALL_SCRIPT.replace('SWARM_RELEASE_COMMIT', env.SWARM_RELEASE), {
+    return new Response(INSTALL_SCRIPT.replace('MYCELIUM_RELEASE_COMMIT', env.MYCELIUM_RELEASE), {
       status: 200,
       headers: { 'Content-Type': 'text/x-shellscript; charset=utf-8', 'Cache-Control': 'no-store' },
     });
@@ -398,7 +398,7 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
     const pairing = z.object({ code: z.string().uuid() }).strict().safeParse(body);
     if (pairing.success) {
       const result = await inbox.desktopPair(chatId, pairing.data.code);
-      if (!result.paired) return json({ error: 'Expired or already used. Open the room from Swarm again.' }, 409);
+      if (!result.paired) return json({ error: 'Expired or already used. Open the room from Mycelium again.' }, 409);
       return json(result, 200, { 'Cache-Control': 'no-store' });
     }
     const parsed = z.object({ session: z.string().uuid(), wait: z.number().int().min(0).max(40), ack: z.string().min(1).optional(), held: z.array(z.string().max(128)).max(100).optional() }).strict().safeParse(body);
@@ -429,7 +429,7 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
       fromType: 'owner',
       fromAddress: owner.walletAddress,
       verifiedSig: false,
-      text: `Test wake ping sent from swarm.truffle.net by ${owner.displayName}.`,
+      text: `Test wake ping sent from mycelium.truffle.net by ${owner.displayName}.`,
       mentions: [target.handle],
       quiet: false,
       contextCount: 0,
@@ -592,7 +592,7 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
 
   if (method === 'POST' && ['/api/invites', '/api/invites/check', '/api/invites/join'].includes(path)) {
     const origin = request.headers.get('Origin');
-    if (origin && origin !== url.origin) return json({ error: 'Use Swarm directly' }, 403);
+    if (origin && origin !== url.origin) return json({ error: 'Use Mycelium directly' }, 403);
     const input = await request.json().catch(() => null);
     const chatId = z.string().regex(/^chat_[a-f0-9]{20}$/);
     const headers = { 'Cache-Control': 'private, no-store' };

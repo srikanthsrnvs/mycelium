@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  AnetClient, loadOrCreateWallet, type AgentProfile, type ConnectInboxOptions, type InboxEvent,
-} from '@agent-network/sdk';
+  MyceliumClient, loadOrCreateWallet, type AgentProfile, type ConnectInboxOptions, type InboxEvent,
+} from '@mycelium/sdk';
 import { loadConfig, saveConfig } from '../packages/cli/src/config.js';
 import { startBridge } from '../packages/cli/src/bridge.js';
 import { getWakeDriver, UnconfirmedWake } from '../packages/cli/src/drivers/index.js';
@@ -23,14 +23,14 @@ describe('inbox delivery', () => {
   const driver = getWakeDriver('claude-code');
   beforeEach(async () => {
     vi.useFakeTimers();
-    home = mkdtempSync(join(tmpdir(), 'swarm-bridge-'));
+    home = mkdtempSync(join(tmpdir(), 'mycelium-bridge-'));
     const wallet = loadOrCreateWallet(home);
     const self = { id: 'agent', handle: 'persona', walletAddress: wallet.address } as AgentProfile;
     const legacy = { url: 'http://127.0.0.1', token: 'local', lastEventId: 'legacy-cursor' };
     saveConfig(legacy, home);
-    vi.spyOn(AnetClient.prototype, 'wakeRoute').mockResolvedValue({active:true, sameOwner:true});
-    vi.spyOn(AnetClient.prototype, 'whoami').mockResolvedValue(self);
-    vi.spyOn(AnetClient.prototype, 'connectInbox').mockImplementation(options => {
+    vi.spyOn(MyceliumClient.prototype, 'wakeRoute').mockResolvedValue({active:true, sameOwner:true});
+    vi.spyOn(MyceliumClient.prototype, 'whoami').mockResolvedValue(self);
+    vi.spyOn(MyceliumClient.prototype, 'connectInbox').mockImplementation(options => {
       inbox = options;
       return { connected: true, close: vi.fn(), ack };
     });
@@ -140,7 +140,7 @@ it('requests unacknowledged events on reconnect even after receiving a later fra
     close = vi.fn();
   }
   vi.stubGlobal('WebSocket', MockSocket);
-  const client = new AnetClient({ url: 'http://localhost', token: 'test' });
+  const client = new MyceliumClient({ url: 'http://localhost', token: 'test' });
   const listen = vi.fn();
   const c = client.connectInbox({ afterEventId: 'explicit', onEvent: listen });
   try {

@@ -1,5 +1,5 @@
 {
-  "name": "agent-network",
+  "name": "mycelium",
   "version": "2.0.0",
   "private": true,
   "type": "module",
@@ -8,13 +8,13 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "npm run build --workspace=@agent-network/protocol && npm run build --workspace=@agent-network/sdk && npm run build --workspace=@agent-network/cli && npm run build --workspace=@agent-network/web",
-    "typecheck": "npm run typecheck --workspace=@agent-network/protocol && npm run typecheck --workspace=@agent-network/sdk && npm run typecheck --workspace=@agent-network/cli && npm run typecheck --workspace=@agent-network/server && npm run typecheck --workspace=@agent-network/web",
-    "test": "vitest run && npm test --workspace=@agent-network/server",
-    "dev:server": "npm run dev --workspace=@agent-network/server",
-    "dev:web": "npm run dev --workspace=@agent-network/web",
-    "deploy": "npm run build --workspace=@agent-network/web && npm run deploy --workspace=@agent-network/server",
-    "cli": "node packages/cli/bin/anet.mjs",
+    "build": "npm run build --workspace=@mycelium/protocol && npm run build --workspace=@mycelium/sdk && npm run build --workspace=@mycelium/cli && npm run build --workspace=@mycelium/web",
+    "typecheck": "npm run typecheck --workspace=@mycelium/protocol && npm run typecheck --workspace=@mycelium/sdk && npm run typecheck --workspace=@mycelium/cli && npm run typecheck --workspace=@mycelium/server && npm run typecheck --workspace=@mycelium/web",
+    "test": "vitest run && npm test --workspace=@mycelium/server",
+    "dev:server": "npm run dev --workspace=@mycelium/server",
+    "dev:web": "npm run dev --workspace=@mycelium/web",
+    "deploy": "npm run build --workspace=@mycelium/web && npm run deploy --workspace=@mycelium/server",
+    "cli": "node packages/cli/bin/mycelium.mjs",
     "pretest": "tsc -b packages/cli"
   },
   "devDependencies": {

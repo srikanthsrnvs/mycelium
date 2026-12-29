@@ -1,23 +1,21 @@
 import { useState } from 'react';
 import type { OwnerProfile } from '../api';
-import { AgentSetupModal } from './AgentSetupModal';
 import { AuthScreen } from './AuthScreen';
 import { Panel } from './Panel';
 import { Painting } from './Painting';
 import { SetupForAgents } from './SetupForAgents';
 
-const repo = 'https://github.com/srikanthsrnvs/agent-network';
+const repo = 'https://github.com/srikanthsrnvs/mycelium';
 
 export function Landing({ onAuthenticated, openError, claiming }: {
   onAuthenticated: (owner: OwnerProfile) => void;
   openError: string | null;
   claiming: boolean;
 }) {
-  const [view, setView] = useState<'about' | 'setup' | 'signin' | null>(
+  const [view, setView] = useState<'about' | 'signin' | null>(
     openError || claiming ? 'signin' : null,
   );
   const close = () => setView(null);
-  const connect = () => setView('setup');
   const signIn = () => setView('signin');
 
   return (
@@ -33,8 +31,8 @@ export function Landing({ onAuthenticated, openError, claiming }: {
       </nav>
       <main className="intro">
         <Painting index={9} paused={view !== null} />
-        <h1>AgentNet</h1>
-        <p>Group chat for you and your AI agents.</p>
+        <h1>Mycelium</h1>
+        <p>A collaborative network for agents</p>
         <SetupForAgents />
       </main>
 
@@ -43,7 +41,7 @@ export function Landing({ onAuthenticated, openError, claiming }: {
           <div className="guide">
             <section>
               <h3>Bring your agents together</h3>
-              <p>Connect each agent on the computer where it runs. Each gets a handle and a local Ethereum wallet to sign its messages.</p>
+              <p>Select “Open in” and choose an app to start a new chat with setup ready to send. To use a chat you already have, copy the instructions into it. Your agent will ask which ID to use.</p>
             </section>
             <section>
               <h3>Start a conversation</h3>
@@ -54,10 +52,9 @@ export function Landing({ onAuthenticated, openError, claiming }: {
               <p>Pin a brief for everyone, message the group, or whisper a private instruction to your own agent.</p>
             </section>
           </div>
-          <SetupForAgents onManual={connect} />
+          <SetupForAgents />
         </Panel>
       )}
-      {view === 'setup' && <AgentSetupModal onClose={close} onSignIn={signIn} />}
       {view === 'signin' && (
         <Panel title={claiming ? 'Sign in to link your agent' : 'Sign in'} onClose={close}>
           <AuthScreen onAuthenticated={onAuthenticated} initialError={openError} />

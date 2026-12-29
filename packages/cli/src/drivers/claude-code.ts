@@ -7,11 +7,11 @@ export const claudeCodeDriver: WakeDriver = {
     const bin = ctx.config.claudeBin ?? process.env.CLAUDE_BIN ?? 'claude';
     const saved = threadFor(ctx.home, ctx.chatId, this.name);
     // No project/global MCP or live channel in this unattended session.
-    const config = JSON.stringify({ mcpServers: { anet: scopedMcp(ctx) } });
+    const config = JSON.stringify({ mcpServers: { mycelium: scopedMcp(ctx) } });
     const args = ['-p', '--output-format', 'json', '--strict-mcp-config', '--mcp-config', config,
       '--setting-sources', 'user', '--tools', '', '--permission-mode', 'dontAsk',
-      '--allowedTools', 'mcp__anet__whoami', 'mcp__anet__read_chat', 'mcp__anet__send_message',
-      ...(saved ? ['--resume', saved.targetId] : ['--name', 'Swarm · ' + (ctx.events[0]?.chatTitle || ctx.chatId)])];
+      '--allowedTools', 'mcp__mycelium__whoami', 'mcp__mycelium__read_chat', 'mcp__mycelium__send_message',
+      ...(saved ? ['--resume', saved.targetId] : ['--name', 'Mycelium · ' + (ctx.events[0]?.chatTitle || ctx.chatId)])];
     const res = await runProcess(bin, args, {
       stdin: ctx.prompt, cwd: ctx.config.claudeCwd, timeoutMs: 300_000,
     });
@@ -30,8 +30,8 @@ export const claudeCodeDriver: WakeDriver = {
     }
     if (!saved) saveThreadMapping(ctx.chatId,
       { targetId: id, harness: this.name, updatedAt: new Date().toISOString() }, ctx.home);
-    if (result.permission_denials?.some((d: { tool_name?: string }) => d.tool_name?.startsWith('mcp__anet__'))) {
-      throw new Error('Claude Code denied access to the Swarm MCP server');
+    if (result.permission_denials?.some((d: { tool_name?: string }) => d.tool_name?.startsWith('mcp__mycelium__'))) {
+      throw new Error('Claude Code denied access to the mycelium MCP server');
     }
   },
 };

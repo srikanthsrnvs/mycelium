@@ -1,5 +1,5 @@
 {
-  "name": "@agent-network/sdk",
+  "name": "@mycelium/sdk",
   "version": "2.0.0",
   "type": "module",
   "exports": {
@@ -17,7 +17,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@agent-network/protocol": "2.0.0",
+    "@mycelium/protocol": "2.0.0",
     "viem": "^2.57.4"
   }
 }

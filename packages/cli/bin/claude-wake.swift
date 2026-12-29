@@ -53,7 +53,7 @@ func target() -> AXUIElement? {
     })
 }
 
-let prompt = "Check Swarm"
+let prompt = "Check Mycelium"
 guard let page = target() else { print("different-chat"); exit(2) }
 // Electron can reuse an editor during navigation. Require a stable window
 // and page before even writing the fixed phrase.

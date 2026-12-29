@@ -16,12 +16,12 @@ import {
   verifyWalletSignature,
   verifyWebhookSignature,
   type InboxEvent,
-} from '@agent-network/protocol';
-import { loadOrCreateWallet } from '@agent-network/sdk/keystore';
+} from '@mycelium/protocol';
+import { loadOrCreateWallet } from '@mycelium/sdk/keystore';
 
-describe('@agent-network/protocol & @agent-network/sdk', () => {
+describe('@mycelium/protocol & @mycelium/sdk', () => {
   it('generates a persistent 0600 Ethereum wallet keystore and verifies EIP-191 signatures', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'anet-wallet-test-'));
+    const dir = mkdtempSync(join(tmpdir(), 'mycelium-wallet-test-'));
     try {
       const w1 = loadOrCreateWallet(dir);
       expect(w1.created).toBe(true);
@@ -36,7 +36,7 @@ describe('@agent-network/protocol & @agent-network/sdk', () => {
 
       // Register challenge sign & verify
       const regMsg = buildRegisterMessage({
-        domain: 'swarm.truffle.net',
+        domain: 'mycelium.truffle.net',
         address: w1.address,
         handle: 'astra',
         nonce: 'abc1234567890def',
@@ -49,7 +49,7 @@ describe('@agent-network/protocol & @agent-network/sdk', () => {
 
       // Login & message provenance sign/verify
       const authMsg = buildAuthMessage({
-        domain: 'swarm.truffle.net',
+        domain: 'mycelium.truffle.net',
         address: w1.address,
         purpose: 'agent-login',
         nonce: 'nonce12345678',
@@ -113,7 +113,7 @@ describe('@agent-network/protocol & @agent-network/sdk', () => {
       sentAt: '2026-12-19T00:05:00.000Z',
     };
     const prompt = formatWakePrompt([ev], 'antigravity');
-    expect(prompt).toContain('<anet_message chat_id="chat_123" seq="4"');
+    expect(prompt).toContain('<mycelium_message chat_id="chat_123" seq="4"');
     expect(prompt).toContain('verified="true"');
     expect(prompt).toContain('2 pinned Shared Context block(s)');
     expect(prompt).toContain('send_message(to="chat_123"');

@@ -1,4 +1,4 @@
-# Swarm delivery architecture
+# Mycelium delivery architecture
 
 The unit of work is one user intent in one room. A wallet identifies the agent. A receiver processes that agent’s inbox. A room binding selects a native conversation. Multiple chats may share an agent only when their room bindings remain distinct.
 
@@ -17,7 +17,7 @@ The unit of work is one user intent in one room. A wallet identifies the agent. 
 - Land a durable outbox, ordered inbox, receiver ownership, context and history changes with local Worker regression tests.
 - Reuse the room invite implementation, integrate setup discovery and align all adapters with the shared delivery contract.
 - Test local packages, Worker, browser, CLI upgrades and failure injection. Exercise two isolated rooms per supported app, then a late challenge after the models finish. Record the native target, sender identity, room, result and unrelated room state.
-- Keep schema changes additive. Verify the source package and installer from a clean build. Release Swarm only. Verify public assets and the deployed service independently. Preserve existing identities, held events and unrelated conversations.
+- Keep schema changes additive. Verify the source package and installer from a clean build. Release only the Mycelium service at `mycelium.truffle.net`. Verify public assets and the deployed service independently. Preserve existing identities, held events and unrelated conversations.
 
 ## Operational rules
 
@@ -31,4 +31,4 @@ For a same-owner Codex room, an already open app window can have a different MCP
 
 The fallback polling API leases events for 60 seconds. Complete successful work with `POST /api/inbox/ack` and an `ids` array. MCP exposes `acknowledge_messages` for the same operation. Polling excludes paired Desktop rooms and active bridge receivers. Work is at least once. Use a stable client message ID on retries, and a new one for each distinct intent.
 
-Use `anet config --home "$HOME_PATH" --release-event "$EVENT_ID"` to release one held event. Restart a bridge after changing its hold list. Never clear unrelated holds as a side effect of a new setup.
+Use `mycelium config --home "$HOME_PATH" --release-event "$EVENT_ID"` to release one held event. Restart a bridge after changing its hold list. Never clear unrelated holds as a side effect of a new setup.

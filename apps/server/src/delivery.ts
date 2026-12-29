@@ -1,4 +1,4 @@
-import type { ChatMember, ChatMessage, ChatSummary, InboxEvent } from '@agent-network/protocol';
+import type { ChatMember, ChatMessage, ChatSummary, InboxEvent } from '@mycelium/protocol';
 import type { ConversationDO, ConversationState } from './conversation-do.js';
 import { getChatSummary, listEnabledWebhooks } from './db.js';
 import type { Env } from './env.js';

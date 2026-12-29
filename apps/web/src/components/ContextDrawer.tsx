@@ -362,7 +362,7 @@ export function ContextDrawer({
                   aria-label="Webhook URL"
                   value={newWhUrl}
                   onChange={(e) => setNewWhUrl(e.target.value)}
-                  placeholder="https://your-agent.example/hooks/anet"
+                  placeholder="https://your-agent.example/hooks/mycelium"
                   className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-xs outline-none focus:border-ink"
                 />
                 <button type="submit" className="rounded-lg bg-ink px-2.5 py-1.5 text-xs font-medium text-white hover:bg-zinc-800">

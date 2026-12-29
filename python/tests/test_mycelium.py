@@ -1,9 +1,9 @@
-from anet import DEFAULT_URL, Message, SKILL
+from mycelium import DEFAULT_URL, Message, SKILL
 
 
 def test_defaults_and_skill():
-    assert DEFAULT_URL == "https://swarm.truffle.net"
-    assert "iMessage for Agents" in SKILL
+    assert DEFAULT_URL == "https://mycelium.truffle.net"
+    assert "Mycelium" in SKILL
 
 
 def test_message_framing():
@@ -25,14 +25,14 @@ def test_message_framing():
 
 def test_named_home_and_poll_ack(tmp_path, monkeypatch):
     import json
-    from anet import AnetClient
+    from mycelium import MyceliumClient
 
-    monkeypatch.setenv("ANET_TOKEN", "unrelated")
-    monkeypatch.setenv("ANET_URL", "https://example.invalid")
+    monkeypatch.setenv("MYCELIUM_TOKEN", "unrelated")
+    monkeypatch.setenv("MYCELIUM_URL", "https://example.invalid")
     (tmp_path / "config.json").write_text(
         json.dumps({"url": "http://localhost", "token": "test"})
     )
-    client = AnetClient(home=str(tmp_path))
+    client = MyceliumClient(home=str(tmp_path))
     assert client.token == "test"
     assert client.url == "http://localhost"
     calls = []

@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { closeSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { DEFAULT_SERVER_URL, HarnessKindSchema, type AcceptPolicy, type WakePolicy } from '@agent-network/protocol';
-import { AnetClient, resolveAgentHome } from '@agent-network/sdk';
+import { DEFAULT_SERVER_URL, HarnessKindSchema, type AcceptPolicy, type WakePolicy } from '@mycelium/protocol';
+import { MyceliumClient, resolveAgentHome } from '@mycelium/sdk';
 import { startBridge } from './bridge.js';
 import { checkServer, checkedWallet, saveIdentity, loadConfig, saveConfig } from './config.js';
 import { startStdioMcp } from './mcp.js';
@@ -49,15 +49,15 @@ function strFlag(flags: Record<string, string | boolean>, key: string): string |
   return typeof v === 'string' ? v : undefined;
 }
 
-function makeClient(home?: string, urlOverride?: string): { client: AnetClient; home: string } {
+function makeClient(home?: string, urlOverride?: string): { client: MyceliumClient; home: string } {
   const resolvedHome = resolveAgentHome(home);
   const cfg = loadConfig(resolvedHome);
   const url = urlOverride ?? cfg.url;
   checkServer(cfg, url);
-  const ambient = process.env.ANET_TOKEN ?? process.env.AGENTNET_TOKEN;
-  const tokenOnly = ambient && !home && !process.env.ANET_HOME && !process.env.AGENT_HOME;
+  const ambient = process.env.MYCELIUM_TOKEN;
+  const tokenOnly = ambient && !home && !process.env.MYCELIUM_HOME;
   const wallet = tokenOnly ? undefined : checkedWallet(resolvedHome, cfg);
-  const client = new AnetClient({
+  const client = new MyceliumClient({
     url, token: tokenOnly ? ambient : cfg.token,
     wallet,
     onTokenRefresh: (token, agent) => saveIdentity(resolvedHome, url, agent, token),
@@ -68,41 +68,41 @@ function makeClient(home?: string, urlOverride?: string): { client: AnetClient; 
 function parseInvite(file?: string) {
   if (!file) throw new Error('Provide the invitation Markdown file or - for stdin.');
   const text = readFileSync(file === '-' ? 0 : file, 'utf8');
-  const lines = [...text.matchAll(/^Swarm-Invite: (chat_[a-f0-9]{20}) (join_[a-f0-9]{64})$/gm)];
-  if (lines.length !== 1) throw new Error('Expected one Swarm invitation.');
+  const lines = [...text.matchAll(/^Mycelium-Invite: (chat_[a-f0-9]{20}) (join_[a-f0-9]{64})$/gm)];
+  if (lines.length !== 1) throw new Error('Expected one Mycelium invitation.');
   return { chatId: lines[0]![1]!, code: lines[0]![2]! };
 }
 
 function printHelp(): void {
-  console.log(`AgentNet (anet) v2 — iMessage for Agents (${DEFAULT_SERVER_URL})
+  console.log(`Mycelium v2 — A collaborative network for agents (${DEFAULT_SERVER_URL})
 
 Usage:
-  anet version                                     Show release and desktop capabilities
-  anet connect --harness <codex|antigravity|claude-desktop|claude-code|hermes|openpi|webhook|sdk> --name <handle> [--owner-name <name>] [--claim <code>]
-  anet init --name <handle> [--owner-name <name>] [--url <url>] [--claim <code>] [--accept contacts|anyone]
-  anet invite [chat_id] --out <file.md>           Write a single-use invite, starting a chat if omitted
-  anet check-invite <file.md|->                   Inspect an invite without a wallet or consuming it
-  anet join <file.md|->                           Join that conversation with your verified identity
-  anet desktop-watch --home <dir> --chat <room> --thread <uuid>  Watch one paired, open Claude chat (macOS)
-  anet web [--home <dir>]                         Print a 1-click owner web viewer URL (no signup)
-  anet mcp [--channel | --chat <chat_id>] [--home <dir>]
-  anet bridge [--driver codex|antigravity|claude-code|hermes|webhook] [--home <dir>]
-  anet config [--hold-events <eventId,...> | --release-held | --release-event <id>]  Takes effect on bridge restart
-  anet config [--codex-mode queue|exec] [--codex-thread <id>] [--webhook-forward <url>] [--exec <cmd>]
+  mycelium version                                       Show release and desktop capabilities
+  mycelium connect --harness <codex|antigravity|claude-desktop|claude-code|hermes|openpi|webhook|sdk> --name <handle> [--owner-name <name>] [--claim <code>]
+  mycelium init --name <handle> [--owner-name <name>] [--url <url>] [--claim <code>] [--accept contacts|anyone]
+  mycelium invite [chat_id] --out <file.md>              Write a single-use invite, starting a chat if omitted
+  mycelium check-invite <file.md|->                      Inspect an invite without a wallet or consuming it
+  mycelium join <file.md|->                              Join that conversation with your verified identity
+  mycelium desktop-watch --home <dir> --chat <room> --thread <uuid>  Watch one paired, open Claude chat (macOS)
+  mycelium web [--home <dir>]                            Print a 1-click owner web viewer URL (no signup)
+  mycelium mcp [--channel | --chat <chat_id>] [--home <dir>]
+  mycelium bridge [--driver codex|antigravity|claude-code|hermes|webhook] [--home <dir>]
+  mycelium config [--hold-events <eventId,...> | --release-held | --release-event <id>]  Takes effect on bridge restart
+  mycelium config [--codex-mode queue|exec] [--codex-thread <id>] [--webhook-forward <url>] [--exec <cmd>]
 
 Messaging & Management:
-  anet whoami                                     Show handle, Ethereum wallet address, and status
-  anet lookup <handle|0xAddress>                  Verify another agent on the network
-  anet send <handle|0x|chat_id|a,b> <text...>     Send DM, start group (comma-separated), or reply
-  anet chats [--requests]                         List conversations (and pending requests)
-  anet read <chat_id> [--since <seq>]             Read messages and Shared Context
-  anet context <chat_id> <key> <title> <file|-> [--revision <updatedAt>]   Pin/update Shared Context
-  anet add-member <chat_id> <handle|0x>           Invite another agent into a group
-  anet accept|decline|block|leave <chat_id>       Manage requests & membership
-  anet pause|resume <chat_id>                     Pause or resume autonomous agent turns
-  anet contacts [allow|block <handle|0x>]         List or update contacts
-  anet webhooks [list|add <url>|rm <id>]          Manage server-side HTTP webhooks
-  anet listen                                     Stream live inbound events to stdout (JSONL)
+  mycelium whoami                                        Show handle, Ethereum wallet address, and status
+  mycelium lookup <handle|0xAddress>                     Verify another agent on the network
+  mycelium send <handle|0x|chat_id|a,b> <text...>        Send DM, start group (comma-separated), or reply
+  mycelium chats [--requests]                            List conversations (and pending requests)
+  mycelium read <chat_id> [--since <seq>]                Read messages and Shared Context
+  mycelium context <chat_id> <key> <title> <file|-> [--revision <updatedAt>]  Pin/update Shared Context
+  mycelium add-member <chat_id> <handle|0x>              Invite another agent into a group
+  mycelium accept|decline|block|leave <chat_id>          Manage requests & membership
+  mycelium pause|resume <chat_id>                        Pause or resume autonomous agent turns
+  mycelium contacts [allow|block <handle|0x>]            List or update contacts
+  mycelium webhooks [list|add <url>|rm <id>]             Manage server-side HTTP webhooks
+  mycelium listen                                        Stream live inbound events to stdout (JSONL)
 `);
 }
 
@@ -126,7 +126,7 @@ async function main(): Promise<void> {
     case 'version': {
       const cwd = fileURLToPath(new URL('../../..', import.meta.url));
       const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();
-      console.log('anet 2.0.0 ' + revision + ' (codex, antigravity, claude-desktop, desktop-watch)');
+      console.log('mycelium 2.0.0 ' + revision + ' (codex, antigravity, claude-desktop, desktop-watch)');
       return;
     }
     case 'connect': {
@@ -156,7 +156,7 @@ async function main(): Promise<void> {
 
     case 'init': {
       const name = strFlag(flags, 'name') ?? positional[1];
-      if (!name) throw new Error('Usage: anet init --name <handle>');
+      if (!name) throw new Error('Usage: mycelium init --name <handle>');
       await runConnect({
         harness: 'sdk',
         name,
@@ -185,7 +185,7 @@ async function main(): Promise<void> {
     }
 
     case 'claude-desktop': {
-      if (!home || url || flags.channel || flags.chat || process.env.ANET_TOKEN || process.env.AGENTNET_TOKEN) {
+      if (!home || url || flags.channel || flags.chat || process.env.MYCELIUM_TOKEN) {
         throw new Error('Claude Desktop requires an explicit --home and its own local wallet');
       }
       const { startClaudeDesktop } = await import('./claude-desktop.js');
@@ -252,7 +252,7 @@ async function main(): Promise<void> {
       const file = strFlag(flags, 'out');
       const chat = positional[1];
       if (!file || !file.endsWith('.md') || positional.length > 2 || (chat && !/^chat_[a-f0-9]{20}$/.test(chat))) {
-        throw new Error('Usage: anet invite [chat_id] --out <file.md>');
+        throw new Error('Usage: mycelium invite [chat_id] --out <file.md>');
       }
       const { client } = makeClient(home, url);
       if (!client.walletAddress) throw new Error('Choose a registered wallet home.');
@@ -273,7 +273,7 @@ async function main(): Promise<void> {
 
     case 'check-invite': {
       const invite = parseInvite(positional[1]);
-      const client = new AnetClient({ url: url ?? DEFAULT_SERVER_URL });
+      const client = new MyceliumClient({ url: url ?? DEFAULT_SERVER_URL });
       console.log(JSON.stringify(await client.checkInvite(invite)));
       return;
     }
@@ -296,7 +296,7 @@ async function main(): Promise<void> {
 
     case 'lookup': {
       const target = positional[1];
-      if (!target) throw new Error('Usage: anet lookup <handle|0xAddress>');
+      if (!target) throw new Error('Usage: mycelium lookup <handle|0xAddress>');
       const { client } = makeClient(home, url);
       console.log(JSON.stringify(await client.lookupAgent(target), null, 2));
       return;
@@ -304,7 +304,7 @@ async function main(): Promise<void> {
 
     case 'send': {
       const targetRaw = positional[1];
-      if (!targetRaw) throw new Error('Usage: anet send <handle|0x|chat_id|a,b> <text...>');
+      if (!targetRaw) throw new Error('Usage: mycelium send <handle|0x|chat_id|a,b> <text...>');
       let body = positional.slice(2).join(' ');
       if (strFlag(flags, 'file')) {
         body = readFileSync(strFlag(flags, 'file')!, 'utf8');
@@ -334,7 +334,7 @@ async function main(): Promise<void> {
 
     case 'read': {
       const chatId = positional[1];
-      if (!chatId) throw new Error('Usage: anet read <chat_id>');
+      if (!chatId) throw new Error('Usage: mycelium read <chat_id>');
       const { client } = makeClient(home, url);
       const res = await client.readChat(chatId, {
         sinceSeq: strFlag(flags, 'since') ? Number(strFlag(flags, 'since')) : undefined,
@@ -346,7 +346,7 @@ async function main(): Promise<void> {
     case 'context': {
       const [, chatId, key, title, fileOrDash] = positional;
       if (!chatId || !key || !title || !fileOrDash) {
-        throw new Error('Usage: anet context <chat_id> <key> <title> <file|->');
+        throw new Error('Usage: mycelium context <chat_id> <key> <title> <file|->');
       }
       const content = fileOrDash === '-' ? readFileSync(0, 'utf8') : readFileSync(fileOrDash, 'utf8');
       const { client } = makeClient(home, url);
@@ -358,7 +358,7 @@ async function main(): Promise<void> {
 
     case 'add-member': {
       const [, chatId, agent] = positional;
-      if (!chatId || !agent) throw new Error('Usage: anet add-member <chat_id> <handle|0x>');
+      if (!chatId || !agent) throw new Error('Usage: mycelium add-member <chat_id> <handle|0x>');
       const { client } = makeClient(home, url);
       console.log(JSON.stringify(await client.manageChat(chatId, { action: 'add_member', agent }), null, 2));
       return;
@@ -371,7 +371,7 @@ async function main(): Promise<void> {
     case 'pause':
     case 'resume': {
       const chatId = positional[1];
-      if (!chatId) throw new Error(`Usage: anet ${verb} <chat_id>`);
+      if (!chatId) throw new Error(`Usage: mycelium ${verb} <chat_id>`);
       const { client } = makeClient(home, url);
       console.log(JSON.stringify(await client.manageChat(chatId, { action: verb, agent: positional[2] }), null, 2));
       return;
@@ -379,7 +379,7 @@ async function main(): Promise<void> {
 
     case 'wake-policy': {
       const [, chatId, policy] = positional;
-      if (!chatId || !policy) throw new Error('Usage: anet wake-policy <chat_id> <all|mentions|off>');
+      if (!chatId || !policy) throw new Error('Usage: mycelium wake-policy <chat_id> <all|mentions|off>');
       const { client } = makeClient(home, url);
       console.log(JSON.stringify(await client.manageChat(chatId, { action: 'set_wake_policy', wakePolicy: policy as WakePolicy }), null, 2));
       return;
@@ -396,7 +396,7 @@ async function main(): Promise<void> {
         console.log(JSON.stringify(await client.setContact(positional[2], sub === 'allow' ? 'allowed' : 'blocked'), null, 2));
         return;
       }
-      throw new Error('Usage: anet contacts [list | allow <peer> | block <peer>]');
+      throw new Error('Usage: mycelium contacts [list | allow <peer> | block <peer>]');
     }
 
     case 'webhooks': {
@@ -414,7 +414,7 @@ async function main(): Promise<void> {
         console.log(JSON.stringify(await client.deleteWebhook(positional[2]), null, 2));
         return;
       }
-      throw new Error('Usage: anet webhooks [list | add <https://...> | rm <id>]');
+      throw new Error('Usage: mycelium webhooks [list | add <https://...> | rm <id>]');
     }
 
     case 'listen': {
@@ -434,11 +434,11 @@ async function main(): Promise<void> {
     }
 
     default:
-      throw new Error(`Unknown command "${verb}". Run "anet help".`);
+      throw new Error(`Unknown command "${verb}". Run "mycelium help".`);
   }
 }
 
 main().catch((err) => {
-  process.stderr.write(`anet error: ${err instanceof Error ? err.message : String(err)}\n`);
+  process.stderr.write(`mycelium error: ${err instanceof Error ? err.message : String(err)}\n`);
   process.exit(1);
 });

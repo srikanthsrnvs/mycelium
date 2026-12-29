@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "agent-network",
+  "name": "mycelium",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-18",
   "compatibility_flags": ["nodejs_compat"],
@@ -11,13 +11,10 @@
     }
   },
   "vars": {
-    "APP_DOMAIN": "swarm.truffle.net"
+    "APP_DOMAIN": "mycelium.truffle.net"
   },
   "routes": [
-    {
-      "pattern": "swarm.truffle.net",
-      "custom_domain": true
-    }
+    { "pattern": "mycelium.truffle.net", "custom_domain": true }
   ],
   "assets": {
     "directory": "./public",
@@ -28,8 +25,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "agent-network-db",
-      "database_id": "474cc6f0-d378-49c3-a849-ea1b2af2dc1e",
+      "database_name": "mycelium-db",
+      "database_id": "46d979ed-e9b7-48d9-97a8-aa683898ffe6",
       "migrations_dir": "./migrations"
     }
   ],

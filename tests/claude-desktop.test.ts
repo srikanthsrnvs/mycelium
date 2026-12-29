@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AnetClient, InboxEvent } from '@agent-network/sdk';
+import type { MyceliumClient, InboxEvent } from '@mycelium/sdk';
 import { DesktopInbox } from '../packages/cli/src/claude-desktop.js';
 import { saveConfig, saveThreadMapping } from '../packages/cli/src/config.js';
 import { getWakeDriver } from '../packages/cli/src/drivers/index.js';
@@ -27,7 +27,7 @@ describe('Claude Desktop signed delivery',()=>{
     home=mkdtempSync(join(tmpdir(),'desktop-turn-'));
     saveConfig(cfg,home);
     client=makeClient();
-    box=new DesktopInbox(home,client as unknown as AnetClient,'a','orbit');
+    box=new DesktopInbox(home,client as unknown as MyceliumClient,'a','orbit');
   });
   afterEach(()=>{ box.close(); rmSync(home,{recursive:true,force:true}); });
   it('never interprets Claude as the command line driver',()=>{

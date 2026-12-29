@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { loadThreads, saveThreadMapping, threadsPath } from '../packages/cli/src/config.js';
 import { getWakeDriver, type WakeContext } from '../packages/cli/src/drivers/index.js';
-import type { InboxEvent } from '@agent-network/protocol';
+import type { InboxEvent } from '@mycelium/protocol';
 
 const chatId = 'chat_123456789abcdef00000';
 const second = 'chat_f0000000000000000000';
@@ -26,19 +26,19 @@ const calls = () =>
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line));
-const scenario = (name: string) => vi.stubEnv('SWARM_CASE', name);
+const scenario = (name: string) => vi.stubEnv('MYCELIUM_CASE', name);
 const wake = (app: string) => getWakeDriver(app).wake(ctx);
 
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), 'swarm tests '));
+  home = mkdtempSync(join(tmpdir(), 'mycelium tests '));
   vi.stubEnv('HOME', home);
   trace = join(home, 'calls');
   const bin = join(home, 'app');
   copyFileSync('tests/fixtures/wake-app.mjs', bin);
   chmodSync(bin, 0o700);
   id = randomUUID();
-  vi.stubEnv('SWARM_TRACE', trace);
-  vi.stubEnv('SWARM_ID', id);
+  vi.stubEnv('MYCELIUM_TRACE', trace);
+  vi.stubEnv('MYCELIUM_ID', id);
   scenario('ok');
   ctx = {
     home,
@@ -72,7 +72,7 @@ describe('app routing across fresh rooms, replies, and errors', () => {
       if (app === 'codex') {
         const resume = log.find((x) => x.method === 'thread/resume');
         expect(resume.params.threadId).toBe(id);
-        expect(resume.params.config['mcp_servers.anet'].args.slice(-4)).toEqual(['--home', home, '--chat', chatId]);
+        expect(resume.params.config['mcp_servers.mycelium'].args.slice(-4)).toEqual(['--home', home, '--chat', chatId]);
         expect(log.filter((x) => x.method === 'turn/start').map((x) => x.params.threadId)).toEqual([id, id]);
       } else if (app === 'claude-code') {
         const [start, resume] = log.filter((x) => x.cmd === '-p');
@@ -82,14 +82,14 @@ describe('app routing across fresh rooms, replies, and errors', () => {
         expect(resume.args.slice(-2)).toEqual(['--resume', id]);
         expect(log.filter((x) => x.stdin === prompt)).toHaveLength(2);
         const cfg = JSON.parse(resume.args[resume.args.indexOf('--mcp-config') + 1]);
-        expect(cfg.mcpServers.anet.args.slice(-4)).toEqual(['--home', home, '--chat', chatId]);
+        expect(cfg.mcpServers.mycelium.args.slice(-4)).toEqual(['--home', home, '--chat', chatId]);
         expect(resume.args).not.toContain('--channel');
       } else {
         expect(log[0].cmd).toBe('new-conversation');
         expect(log[1]).toEqual({ cmd: 'send-message', args: ['--as-user', id, prompt] });
       }
       const next = randomUUID();
-      vi.stubEnv('SWARM_ID', next);
+      vi.stubEnv('MYCELIUM_ID', next);
       ctx.chatId = second;
       Object.assign(ctx.events[0]!, { chatId: second, seq: 1, kind: 'message' });
       await wake(app);
@@ -140,7 +140,7 @@ describe('app routing across fresh rooms, replies, and errors', () => {
   });
   it('rejects a different Codex resume ID before sending the prompt', async () => {
     await wake('codex');
-    vi.stubEnv('SWARM_ID', randomUUID());
+    vi.stubEnv('MYCELIUM_ID', randomUUID());
     await expect(wake('codex')).rejects.toThrow('Unexpected Codex thread');
     expect(calls().filter((x) => x.method === 'turn/start')).toHaveLength(1);
   });
@@ -170,7 +170,7 @@ describe('app routing across fresh rooms, replies, and errors', () => {
     expect(loadThreads(home)).toEqual({});
   });
   it('recovers the earliest successful native receipt without launching another Antigravity chat', async () => {
-    const dir = join(home, '.gemini/antigravity/sidecar_data/anet-bridge/events');
+    const dir = join(home, '.gemini/antigravity/sidecar_data/mycelium-bridge/events');
     mkdirSync(dir, { recursive: true });
     const receipt = (n: number, conversationId: string, content: string, error = '') =>
       writeFileSync(

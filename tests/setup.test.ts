@@ -6,11 +6,11 @@ import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { loadOrCreateWallet } from '@agent-network/sdk';
+import { loadOrCreateWallet } from '@mycelium/sdk';
 import { loadConfig, loadThreads, saveConfig, threadsPath } from '../packages/cli/src/config.js';
 import { runProcess } from '../packages/cli/src/drivers/types.js';
 
-const cli = resolve('packages/cli/bin/anet.mjs');
+const cli = resolve('packages/cli/bin/mycelium.mjs');
 const room = 'chat_abcdef12345678901234';
 let root: string, home: string, env: Record<string, string>, server: Server, url: string;
 let registered: { id: string; handle: string; walletAddress: string } | undefined;
@@ -23,9 +23,9 @@ const call = (args: string[], extra = {}) =>
   });
 const init = () => call(['init', '--url', url, '--name', 'alice']);
 beforeEach(async () => {
-  root = mkdtempSync(join(tmpdir(), 'swarm setup & '));
+  root = mkdtempSync(join(tmpdir(), 'mycelium setup & '));
   home = join(root, 'alice');
-  env = { HOME: root, PATH: process.env.PATH!, ANET_URL: 'http://127.0.0.1:1' };
+  env = { HOME: root, PATH: process.env.PATH!, MYCELIUM_URL: 'http://127.0.0.1:1' };
   registered = undefined;
   requests = [];
   server = createServer(async (req, res) => {
@@ -112,7 +112,7 @@ describe('identity setup and discovery', () => {
     await init();
     const cfg = loadConfig(home);
     saveConfig({ ...cfg, token: 'old', debounceMs: 600 }, home);
-    const res = await call(['whoami'], { ANET_TOKEN: 'different' });
+    const res = await call(['whoami'], { MYCELIUM_TOKEN: 'different' });
     expect(res.code).toBe(0);
     expect(loadConfig(home)).toEqual({ ...cfg, debounceMs: 600 });
     expect(requests.filter((x) => x.endsWith('/verify'))).toHaveLength(1);
@@ -142,19 +142,19 @@ describe('identity setup and discovery', () => {
     );
   const connectDesktop = (name = 'claude-desktop') =>
     call(['connect', '--harness', name, '--url', url, '--name', 'alice']);
-  it('reuses the Desktop wallet and preserves settings and legacy agentnet without using the Claude CLI', async () => {
+  it('reuses the Desktop wallet and preserves settings and other connectors without using the Claude CLI', async () => {
     const path = desktop();
     mkdirSync(join(path, '..'), { recursive: true });
-    const legacy = { command: 'untouched', env: { AGENTNET_HOME: '/other' } };
-    writeFileSync(path, JSON.stringify({ preferences: { value: true }, mcpServers: { agentnet: legacy } }));
+    const legacy = { command: 'untouched', env: { OTHER_HOME: '/other' } };
+    writeFileSync(path, JSON.stringify({ preferences: { value: true }, mcpServers: { other: legacy } }));
     expect((await connectDesktop('claude')).code).toBe(0);
     const key = readFileSync(join(home, 'key'));
     const first = readFileSync(path, 'utf8');
     expect(JSON.parse(first)).toEqual({
       preferences: { value: true },
       mcpServers: {
-        agentnet: legacy,
-        swarm: { command: process.execPath, args: [cli, 'claude-desktop', '--home', home] },
+        other: legacy,
+        mycelium: { command: process.execPath, args: [cli, 'claude-desktop', '--home', home] },
       },
     });
     expect((await connectDesktop()).code).toBe(0);
@@ -170,7 +170,7 @@ describe('identity setup and discovery', () => {
     expect(existsSync(home)).toBe(false);
     expect(readFileSync(path, 'utf8')).toBe(first);
   });
-  it.each(['{', '{"mcpServers":null}', '{"mcpServers":{"swarm":{}}}', '{"mcpServers":{"anet":{"command":"other"}}}'])(
+  it.each(['{', '{"mcpServers":null}', '{"mcpServers":{"mycelium":{}}}', '{"mcpServers":{"mycelium":{"command":"other"}}}'])(
     'leaves broken or conflicting Desktop profile %s intact',
     async (raw) => {
       const path = desktop();
@@ -184,25 +184,25 @@ describe('identity setup and discovery', () => {
   );
   it('both Desktop MCP hosts can start together and expose only the paired tools', async () => {
     expect((await connectDesktop()).code).toBe(0);
-    const launch = JSON.parse(readFileSync(desktop(), 'utf8')).mcpServers.swarm;
+    const launch = JSON.parse(readFileSync(desktop(), 'utf8')).mcpServers.mycelium;
     const clients = [1, 2].map((i) => new Client({ name: 'desktop-host-' + i, version: '1' }));
     try {
       await Promise.all(
         clients.map(async (c) => {
           await c.connect(new StdioClientTransport({ ...launch, env, stderr: 'pipe' }));
           expect((await c.listTools()).tools.map((t) => t.name).sort()).toEqual([
-            'swarm_identity',
-            'swarm_join',
-            'swarm_turn',
+            'mycelium_identity',
+            'mycelium_join',
+            'mycelium_turn',
           ]);
-          const res = await c.callTool({ name: 'swarm_identity', arguments: {} });
+          const res = await c.callTool({ name: 'mycelium_identity', arguments: {} });
           expect(res.isError).toBeFalsy();
           expect(JSON.stringify(res)).toContain('agt_a');
           expect(JSON.stringify(res)).not.toContain('local-secret');
           expect(
             (
               await c.callTool({
-                name: 'swarm_turn',
+                name: 'mycelium_turn',
                 arguments: { room, session: crypto.randomUUID(), to: 'another' },
               })
             ).isError,
@@ -225,12 +225,12 @@ describe('identity setup and discovery', () => {
     expect((await connect()).code).toBe(0);
     const conf = JSON.parse(readFileSync(mcp, 'utf8'));
     expect(conf.mcpServers.another.command).toBe('keep');
-    expect(conf.mcpServers.anet.env.ANET_HOME).toBe(home);
-    const sidecar = JSON.parse(readFileSync(join(dir, 'sidecars', 'anet-bridge', 'sidecar.json'), 'utf8'));
+    expect(conf.mcpServers.mycelium.env.MYCELIUM_HOME).toBe(home);
+    const sidecar = JSON.parse(readFileSync(join(dir, 'sidecars', 'mycelium-bridge', 'sidecar.json'), 'utf8'));
     expect(sidecar.args.slice(-4)).toEqual(['--driver', 'antigravity', '--home', home]);
     expect(JSON.parse(readFileSync(settings, 'utf8')).sidecars).toMatchObject({
       another: { enabled: true },
-      'anet-bridge': { enabled: false },
+      'mycelium-bridge': { enabled: false },
     });
     expect((await connect()).code).toBe(0);
     home = join(root, 'second');
@@ -252,14 +252,14 @@ describe('identity setup and discovery', () => {
     ];
     expect((await call([...args, 'project-a'])).code).toBe(0);
     const dir = join(root, '.gemini/config');
-    const file = join(dir, 'sidecars/anet-bridge/sidecar.json');
+    const file = join(dir, 'sidecars/mycelium-bridge/sidecar.json');
     const mcp = join(dir, 'mcp_config.json');
     const binding = JSON.parse(readFileSync(mcp, 'utf8'));
     expect((await call([...args, 'project-b'])).code).toBe(1);
-    binding.mcpServers.anet.disabled = true;
+    binding.mcpServers.mycelium.disabled = true;
     writeFileSync(mcp, JSON.stringify(binding));
     expect((await call([...args, 'project-a'])).code).toBe(1);
-    delete binding.mcpServers.anet.disabled;
+    delete binding.mcpServers.mycelium.disabled;
     writeFileSync(mcp, JSON.stringify(binding));
     const saved = JSON.parse(readFileSync(file, 'utf8'));
     saved.command = join(root, 'no-executable');

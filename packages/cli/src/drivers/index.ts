@@ -19,7 +19,7 @@ export function getWakeDriver(name: string): WakeDriver {
       return codexDriver;
     case 'claude':
     case 'claude-desktop':
-      throw new Error('Claude Desktop runs its own Swarm connector. Use anet connect --harness claude-desktop, then reopen Claude.');
+      throw new Error('Claude Desktop runs its own Mycelium connector. Use mycelium connect --harness claude-desktop, then reopen Claude.');
     case 'claude-code':
       return claudeCodeDriver;
     case 'hermes':

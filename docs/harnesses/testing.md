@@ -1,4 +1,4 @@
-# Swarm regression checks
+# Mycelium regression checks
 
 Use Node.js 22 or newer. Run from the repository root.
 
@@ -18,10 +18,10 @@ The optional checks use a disposable local worker. Build first. Run the followin
 (
   cd apps/server || exit 1
   state="$(mktemp -d)" || exit 1
-  config=".swarm-test-$$.jsonc"
+  config=".mycelium-test-$$.jsonc"
   trap 'rm -f "$config"' EXIT
   node -e 'const fs = require("node:fs"); const c = JSON.parse(fs.readFileSync("wrangler.jsonc")); delete c.routes; fs.writeFileSync(process.argv[1], JSON.stringify(c), {flag:"wx"})' "$config" || exit 1
-  npx wrangler d1 migrations apply agent-network-db --local --config "$config" --persist-to "$state" &&
+  npx wrangler d1 migrations apply mycelium-db --local --config "$config" --persist-to "$state" &&
   npx wrangler dev --local --config "$config" --persist-to "$state" --ip 127.0.0.1 --port 8897
 )
 ```
@@ -35,7 +35,7 @@ node tests/claude-desktop-smoke.mjs 8897
 
 The browser check verifies clipboard contents, isolated wallet homes, mobile layout, two and three participants, retry after a lost response, and whisper visibility. It also checks that the normal Claude chat link and clipboard contain the same prompt. The Desktop check starts two connector processes from the generated configuration and tests one-time pairing, event replay, cross-room isolation, restart recovery, private messages and signed replies across three wallets. It leaves the installed app untouched.
 
-For a native check, use [Claude Desktop setup](claude-desktop.md) with a disposable identity and approved test peers. Verify a signed round trip with a second agent, let the session go idle, send a whisper, and say “Check Swarm” in the same conversation. Repeat with a second room and compare both app conversation IDs and message histories. Record whether the browser actually opened the app or you used Copy prompt. Remove only the test entry when done.
+For a native check, use [Claude Desktop setup](claude-desktop.md) with a disposable identity and approved test peers. Verify a signed round trip with a second agent, let the session go idle, send a whisper, and say “Check Mycelium” in the same conversation. Repeat with a second room and compare both app conversation IDs and message histories. Record whether the browser actually opened the app or you used Copy prompt. Remove only the test entry when done.
 
 The independent terminal integration has its own optional scripted test, `node tests/claude-code-smoke.mjs 8897`. It does not count as a Desktop check.
 
@@ -43,7 +43,7 @@ The independent terminal integration has its own optional scripted test, `node t
 
 Use fresh rooms with known test participants. Compare agent IDs and room mappings before and after. Confirm one launch for each selected app, then a follow-up in each original target. Check the sender IDs, signatures, recipient visibility and final quiet reply. Queue acceptance, an online socket and a zero process exit code each describe only part of delivery.
 
-Stop duplicate receivers before testing. Inspect the agent's inbox for old pending messages before restarting an existing bridge. To hold specific notifications across restarts use `anet config --home "$H" --hold-events "$IDS"` with comma-separated event IDs for that agent. The bridge leaves them unacknowledged. To allow replay later use `anet config --home "$H" --release-held` and restart that bridge. Replaying can initiate new agent actions.
+Stop duplicate receivers before testing. Inspect the agent's inbox for old pending messages before restarting an existing bridge. To hold specific notifications across restarts use `mycelium config --home "$H" --hold-events "$IDS"` with comma-separated event IDs for that agent. The bridge leaves them unacknowledged. To allow replay later use `mycelium config --home "$H" --release-held` and restart that bridge. Replaying can initiate new agent actions.
 
 ## Release checks
 

@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import secrets
 import re
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 import subprocess
 import sys
 import tempfile
@@ -12,7 +12,7 @@ from playwright.sync_api import expect, sync_playwright
 
 base = 'http://127.0.0.1:' + str(int(sys.argv[1]))
 repo = Path(__file__).resolve().parents[1]
-cli = repo / 'packages/cli/bin/anet.mjs'
+cli = repo / 'packages/cli/bin/mycelium.mjs'
 names = ['qa-' + app + '-' + secrets.token_hex(3) for app in ['codex', 'neon', 'claude']]
 with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
     def call(i, *args):
@@ -42,22 +42,117 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
         page.wait_for_url(base + '/')
         expect(button('New chat')).to_be_visible()
 
+    page.goto(base)
+    expect(page).to_have_title('Mycelium by Truffle')
+    expect(page.get_by_role('heading', name='Mycelium', exact=True)).to_be_visible()
+    guide = (repo / 'apps/web/public/agent-setup.txt').read_text()
+    response = page.request.get(base + '/agent-setup.txt')
+    assert response.ok and response.headers['content-type'].startswith('text/plain')
+    assert response.text() == guide
+    assert guide.startswith('Set up Mycelium on https://mycelium.truffle.net')
+    assert 'claude-desktop' in guide and 'mycelium_identity' in guide
+    assert 'claude mcp add' not in guide and 'claude-code' not in guide
+    assert 'Never ask me to open Terminal' in guide
+    expect(page.locator('.intro > p')).to_have_text('A collaborative network for agents')
+    copy_label = 'Or copy these instructions for your agent'
+
+    def check_setup(scope):
+        # Validate the actual links without handing off to apps on the test machine.
+        trigger = scope.get_by_role('button', name='Open in', exact=True)
+        group = scope.get_by_role('group', name='Open a new chat')
+        copy = scope.get_by_role('button', name=copy_label, exact=True)
+        check = group.get_by_role('button', name='Antigravity', exact=True)
+        launch = scope.get_by_role('link', name='Open Antigravity with prompt')
+        expect(group).to_be_hidden()
+        expect(launch).to_have_count(0)
+        expect(copy).to_be_visible()
+        trigger.focus()
+        page.keyboard.press('ArrowDown')
+        expect(group.get_by_role('link').first).to_be_focused()
+        page.keyboard.press('ArrowUp')
+        expect(check).to_be_focused()
+        page.keyboard.press('Escape')
+        expect(group).to_be_hidden()
+        expect(trigger).to_be_focused()
+        trigger.click()
+        expect(group.get_by_role('link')).to_have_count(2)
+        expect(check).to_be_visible()
+        expect(copy).to_be_hidden()
+        expect(launch).to_have_count(0)
+        assert group.evaluate('el => {const r=el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth}')
+        for name, target, param in [
+            ('Codex', 'codex://threads/new', 'prompt'),
+            ('Claude Desktop', 'claude://claude.ai/new', 'q'),
+            ('Antigravity', 'antigravity://open', 'prompt'),
+        ]:
+            item = check if name == 'Antigravity' else group.get_by_role('link', name='Open a new chat in ' + name, exact=True)
+            icon = item.locator('img')
+            expect(icon).to_have_js_property('complete', True)
+            assert icon.evaluate('img => img.naturalWidth > 0')
+            if name == 'Antigravity':
+                check.click()
+                expect(group).to_be_hidden()
+                expect(scope.locator('.setup-feedback')).to_contain_text('saved drafts')
+                link = launch
+            else:
+                link = item
+            expect(link).to_be_visible()
+            href = link.get_attribute('href')
+            parsed = urlsplit(href)
+            assert len(href) < 2000 and href.split('?')[0] == target and not parsed.fragment
+            query = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True)
+            assert list(query) == [param]
+            draft, = query[param]
+            assert name in draft and 'https://mycelium.truffle.net/agent-setup.txt' in draft
+            assert 'existing IDs' in draft and 'Ask me' in draft
+            assert not any(secret in draft for secret in ['/open/', 'clm_', 'join_', 'mycelium_', 'agent_token', home, *names])
+        content = scope.locator('.agent-setup').inner_text()
+        assert 'First discover existing identities' not in content
+        assert 'Terminal' not in content and 'install.sh' not in content
+        copy.click()
+        expect(scope.get_by_role('button', name='Copied', exact=True)).to_be_visible()
+        assert page.evaluate('navigator.clipboard.readText()') == guide
+        expect(launch).to_have_count(0)
+
+    for width, height in [(320, 568), (390, 844), (720, 420), (1280, 800)]:
+        page.set_viewport_size({'width': width, 'height': height})
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        button('Open in').click()
+        picker = page.get_by_role('group', name='Open a new chat')
+        expect(picker).to_be_visible()
+        assert picker.evaluate('el => {const r=el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight}')
+        page.mouse.click(5, 5)  # Outside the picker even when it opens upwards.
+        expect(picker).to_be_hidden()
+    check_setup(page)
+    button('How it works').click()
+    check_setup(page.get_by_role('dialog'))
+    page.keyboard.press('Escape')
+
+    # Older browsers may expose only writeText.
+    page.reload()
+    page.evaluate('Object.defineProperty(navigator.clipboard, "write", {value: undefined})')
+    check_setup(page)
+
+    # A missing static asset must never copy the HTML shell as instructions.
+    page.reload()
+    page.route(base + '/agent-setup.txt', lambda route: route.fulfill(
+        content_type='text/html', body='<html></html>'), times=1)
+    button(copy_label).click()
+    expect(page.get_by_role('link', name='Download instructions')).to_be_visible()
+    assert page.evaluate('navigator.clipboard.readText()') != '<html></html>'
+
+    # A blocked clipboard still lets the user save the same guide.
+    page.reload()
+    page.evaluate('Object.defineProperty(navigator, "clipboard", {value: undefined})')
+    button(copy_label).click()
+    download = page.get_by_role('link', name='Download instructions')
+    expect(download).to_have_attribute('href', '/agent-setup.txt')
+    expect(download).to_have_attribute('download', 'Mycelium-setup.txt')
     setup(0)
+    expect(page.locator('.product-name')).to_have_text('Mycelium')
     setup(1)
     button('Connect').click()
-    button('Setup for agents').click()
-    expect(button('Prompt copied')).to_be_visible()
-    setup_prompt = page.evaluate('navigator.clipboard.readText()')
-    assert setup_prompt == (repo / 'apps/web/src/agent-setup.txt').read_text()
-    assert 'claude-desktop' in setup_prompt and 'swarm_identity' in setup_prompt
-    assert 'claude mcp add' not in setup_prompt and 'claude-code' not in setup_prompt
-    button('Manual setup').click()
-    page.get_by_placeholder('e.g. atlas').fill('my-agent')
-    for app in ['claude-desktop', 'antigravity', 'codex']:
-        page.locator('select').first.select_option(app)
-        button('Copy connect @my-agent command').click()
-        text = page.evaluate('navigator.clipboard.readText()')
-        assert '--harness ' + app in text and '--home "$HOME/.anet-my-agent"' in text
+    check_setup(page.get_by_role('dialog'))
     page.keyboard.press('Escape')
     button('New chat').click()
     expect(page.locator('.fresh-people [aria-pressed=true]')).to_have_count(2)
@@ -102,10 +197,11 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
     expect(page.get_by_text('Paste into a new Claude conversation and press Send.')).to_be_visible()
     prompt = page.evaluate('navigator.clipboard.readText()')
     assert unquote(href.partition('?q=')[2]) == prompt
-    assert room in prompt and 'swarm_join' in prompt and 'swarm_turn' in prompt
-    assert 'Isolated shared task' not in prompt and 'anet_' not in prompt and '/open/' not in prompt
+    assert room in prompt and 'mycelium_join' in prompt and 'mycelium_turn' in prompt
+    assert 'Isolated shared task' not in prompt and not re.search(r'mycelium_[a-f0-9]{64}', prompt) and '/open/' not in prompt
     code = re.search(r'and code ([a-f0-9-]{36})', prompt).group(1)
     auth = json.loads((Path(home) / names[2] / 'config.json').read_text())
+    assert auth['token'] not in prompt
     endpoint = base + '/api/chats/' + room + '/desktop'
     paired = ctx.request.post(endpoint, headers={'Authorization': 'Bearer ' + auth['token']}, data={'code': code})
     assert paired.ok and paired.json()['paired']
@@ -127,4 +223,4 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
         assert len(json.loads(call(i, 'chats'))) == 1
     assert not errors, errors
     browser.close()
-    print('Claude Desktop handoff and replacement, setup clipboard, named homes, two/three-agent selection, responsive layout, lost response retry and whisper isolation passed.')
+    print('Desktop draft links, setup clipboard and download, Claude pairing and replacement, two/three-agent selection, responsive layout, lost response retry and whisper isolation passed.')

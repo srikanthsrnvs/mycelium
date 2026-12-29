@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import type { AnetClient } from '@agent-network/sdk';
+import type { MyceliumClient } from '@mycelium/sdk';
 import { claimInbox } from './bridge.js';
 import { atomicWriteJson, loadConfig, readRecord, saveThreadMapping, threadFor } from './config.js';
 import { UUID, runProcess } from './drivers/types.js';
@@ -13,9 +13,9 @@ const script = fileURLToPath(new URL('../bin/claude-wake.swift', import.meta.url
 // This is deliberately a foreground process, separate from the shared MCP
 // connector. Only the user can authorize a native target. Never infer a chat
 // from its title or from whatever happens to be focused.
-export async function watchDesktop(client: AnetClient, home: string, chat: string, thread: string) {
+export async function watchDesktop(client: MyceliumClient, home: string, chat: string, thread: string) {
   if (process.platform !== 'darwin' || !/^chat_[a-f0-9]{20}$/.test(chat) || !UUID.test(thread)) {
-    throw new Error('Expected macOS, --chat <Swarm room ID> and --thread <Claude chat UUID>');
+    throw new Error('Expected macOS, --chat <Mycelium room ID> and --thread <Claude chat UUID>');
   }
   const self = await client.whoami();
   const marker = join(home, 'watch-' + chat + '.json');

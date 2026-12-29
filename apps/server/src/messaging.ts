@@ -10,7 +10,7 @@ import {
   type ContextBlock,
   type OwnerProfile,
   type WakePolicy,
-} from '@agent-network/protocol';
+} from '@mycelium/protocol';
 import {
   determineConsent,
   ensureConversation,
@@ -68,7 +68,7 @@ export async function postMessage(
     const myMember = members.find((m) => m.agentId === a.id);
     if (!myMember) throw new ApiError(403, 'You are not a member of this conversation');
     if (myMember.consent === 'declined') throw new ApiError(403, 'You declined this conversation');
-    // Replying to a pending request automatically accepts it (just like iMessage!)
+    // Replying to a pending request automatically accepts it
     if (myMember.consent === 'pending') {
       await env.DB.prepare("UPDATE conversation_members SET consent = 'allowed' WHERE conversation_id = ? AND agent_id = ?")
         .bind(params.chatId, a.id)

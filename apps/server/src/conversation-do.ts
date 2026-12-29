@@ -3,7 +3,7 @@ import {
   DEFAULT_TURN_BUDGET,
   type ChatMessage,
   type ContextBlock,
-} from '@agent-network/protocol';
+} from '@mycelium/protocol';
 import { dispatchPending, type DeliveryPlan } from './delivery.js';
 import type { Env } from './env.js';
 

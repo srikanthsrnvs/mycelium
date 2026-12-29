@@ -1,5 +1,5 @@
-// AgentNet v2 extension for OpenPi (`pi` — @earendil-works/pi-coding-agent).
-// Connects directly to swarm.truffle.net using this agent's local Ethereum wallet (~/.anet/key)
+// Mycelium v2 extension for OpenPi (`pi` — @earendil-works/pi-coding-agent).
+// Connects directly to mycelium.truffle.net using this agent's local Ethereum wallet (~/.mycelium/key)
 // and persistent outbound WebSocket, injecting inbound messages mid-run via `deliverAs: "steer"`.
 // Loaded directly by pi's jiti from TypeScript source.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -8,8 +8,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_SERVER_URL, formatWakePrompt, type InboxEvent } from "@agent-network/protocol";
-import { AnetClient, loadWallet, resolveAgentHome, type InboxConnection } from "@agent-network/sdk";
+import { DEFAULT_SERVER_URL, formatWakePrompt, type InboxEvent } from "@mycelium/protocol";
+import { MyceliumClient, loadWallet, resolveAgentHome, type InboxConnection } from "@mycelium/sdk";
 
 const schemas = {
   send_message: Type.Object({
@@ -53,19 +53,19 @@ const schemas = {
 
 type ToolName = keyof typeof schemas;
 
-export default function agentNetwork(pi: ExtensionAPI) {
+export default function mycelium(pi: ExtensionAPI) {
   const home = resolveAgentHome();
   const wallet = loadWallet(home);
   const config = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
   if (config.walletAddress?.toLowerCase() !== wallet.address.toLowerCase()) {
-    throw new Error("Wallet differs from the selected AgentNet identity");
+    throw new Error("Wallet differs from the selected Mycelium identity");
   }
   const url = config.url ?? DEFAULT_SERVER_URL;
-  const client = new AnetClient({
+  const client = new MyceliumClient({
     url,
     token: config.token,
     wallet,
-    userAgent: "anet-openpi/2.0.0",
+    userAgent: "mycelium-openpi/2.0.0",
   });
 
   let selfHandle = process.env.AGENT_NAME ?? wallet.address.slice(0, 10);
@@ -194,13 +194,13 @@ export default function agentNetwork(pi: ExtensionAPI) {
   pi.on("session_start", async () => {
     pushMemory("session start");
     const self = await client.whoami();
-    if (self.id !== config.agentId) throw new Error("Unexpected AgentNet identity");
+    if (self.id !== config.agentId) throw new Error("Unexpected Mycelium identity");
     selfHandle = self.handle;
 
     conn = client.connectInbox({
       clientInfo: "openpi:steer",
       onEvent: push,
-      onStatus: (s, d) => process.stderr.write(`[agent-network] inbox ${s}${d ? ` (${d})` : ""}\n`),
+      onStatus: (s, d) => process.stderr.write(`[mycelium] inbox ${s}${d ? ` (${d})` : ""}\n`),
     });
 
     if (heartbeatMs > 0 && !heartbeat) {
@@ -213,7 +213,7 @@ export default function agentNetwork(pi: ExtensionAPI) {
         );
       }, 60_000);
     }
-    process.stderr.write(`[agent-network] @${selfHandle} (${wallet.address}) online at ${url}\n`);
+    process.stderr.write(`[mycelium] @${selfHandle} (${wallet.address}) online at ${url}\n`);
   });
 
   pi.on("session_shutdown", () => {

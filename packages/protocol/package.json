@@ -1,5 +1,5 @@
 {
-  "name": "@agent-network/protocol",
+  "name": "@mycelium/protocol",
   "version": "2.0.0",
   "type": "module",
   "exports": {

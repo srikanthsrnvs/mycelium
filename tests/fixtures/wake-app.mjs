@@ -3,7 +3,7 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 const [cmd, ...args] = process.argv.slice(2);
-const { SWARM_TRACE: trace, SWARM_CASE: scenario, SWARM_ID: id } = process.env;
+const { MYCELIUM_TRACE: trace, MYCELIUM_CASE: scenario, MYCELIUM_ID: id } = process.env;
 const record = obj => appendFileSync(trace, JSON.stringify(obj) + '\n');
 const out = obj => console.log(JSON.stringify(obj));
 const flag = key => args[args.indexOf(key) + 1];
@@ -33,7 +33,7 @@ if (cmd === 'app-server') {
     if (method === 'turn/start') {
       ok({ turn: { id: 'turn' } });
       if (scenario === 'cancelled') out({ method: 'item/completed', params: {
-        threadId: params.threadId, turnId: 'turn', item: { server: 'anet', tool: 'whoami', status: 'failed' },
+        threadId: params.threadId, turnId: 'turn', item: { server: 'mycelium', tool: 'whoami', status: 'failed' },
       } });
       out({ method: 'turn/completed', params: { threadId: 'other', turn: { id: 'turn', status: 'completed' } } });
       out({ method: 'turn/completed', params: { threadId: params.threadId, turn: { id: 'other', status: 'completed' } } });
@@ -49,11 +49,11 @@ if (cmd === 'app-server') {
   if (scenario === 'garbage') console.log('error request ' + id);
   else if (cmd === 'exec') {
     out({ type: 'thread.started', thread_id: id });
-    if (scenario === 'cancelled') out({ type: 'item.completed', item: { server: 'anet', tool: 'whoami', status: 'failed' } });
+    if (scenario === 'cancelled') out({ type: 'item.completed', item: { server: 'mycelium', tool: 'whoami', status: 'failed' } });
     out({ type: scenario === 'failed' ? 'turn.failed' : 'turn.completed' });
   } else {
     out({ session_id: id, is_error: scenario === 'auth', subtype: 'success',
-      permission_denials: scenario === 'denied' ? [{ tool_name: 'mcp__anet__send_message' }] : [],
+      permission_denials: scenario === 'denied' ? [{ tool_name: 'mcp__mycelium__send_message' }] : [],
       result: scenario === 'auth' ? 'Failed to authenticate: login expired' : 'ok' });
   }
 } else if (cmd === 'new-conversation') {

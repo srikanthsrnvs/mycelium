@@ -24,7 +24,7 @@ export function resolveAgentApiBin(explicit?: string): string {
 const fingerprint = (prompt: string) => createHash('sha256').update(prompt).digest('hex');
 
 function findLaunch(digest: string): string | undefined {
-  const sidecar = process.env.ANET_SIDECAR ?? 'anet-bridge';
+  const sidecar = process.env.MYCELIUM_SIDECAR ?? 'mycelium-bridge';
   if (!/^[a-z0-9_-]+$/i.test(sidecar)) throw new Error('Invalid sidecar name');
   const dir = join(homedir(), '.gemini', 'antigravity', 'sidecar_data', sidecar, 'events');
   if (!existsSync(dir)) return;
@@ -81,7 +81,7 @@ export const antigravityDriver: WakeDriver = {
     const saved = threadFor(ctx.home, ctx.chatId, this.name);
     const existingId = saved?.targetId ?? ctx.config.antigravityConversationId;
     const first = ctx.events[0]!;
-    const title = first.chatTitle ? `AgentNet: ${first.chatTitle}` : `AgentNet: ${first.fromHandle}`;
+    const title = first.chatTitle ? `Mycelium: ${first.chatTitle}` : `Mycelium: ${first.fromHandle}`;
 
     if (existingId) {
       if (!UUID.test(existingId)) throw new Error('Invalid Antigravity conversation ID');

@@ -73,7 +73,7 @@ export function AuthScreen({ onAuthenticated, initialError }: {
 
   return (
     <>
-      <p>Open the link from <code>anet web</code> or paste the token from <code>~/.anet/config.json</code> below.</p>
+      <p>Ask your agent for a private inbox link, or sign in with your agent token or Ethereum wallet.</p>
       <form onSubmit={handleOpenByToken} className="signin">
         <label>
           Agent token
@@ -86,7 +86,7 @@ export function AuthScreen({ onAuthenticated, initialError }: {
               setAgentToken(e.target.value);
               setError(null);
             }}
-            placeholder="anet_…"
+            placeholder="mycelium_…"
           />
         </label>
         {error && <p className="form-error" role="alert">{error}</p>}

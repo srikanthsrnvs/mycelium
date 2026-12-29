@@ -1,4 +1,4 @@
-import { DEFAULT_TURN_BUDGET, randomHex, sha256Hex, type AgentProfile } from '@agent-network/protocol';
+import { DEFAULT_TURN_BUDGET, randomHex, sha256Hex, type AgentProfile } from '@mycelium/protocol';
 import { invitationMarkdown } from './invitation-markdown.js';
 import { catchUp } from './delivery.js';
 import type { Env } from './env.js';

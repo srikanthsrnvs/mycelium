@@ -49,7 +49,7 @@ export function InviteAgent({ chatId, solo }: { chatId: string; solo: boolean })
     const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'swarm-invite.md';
+    a.download = 'mycelium-invite.md';
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 10000);
   }

@@ -30,7 +30,7 @@ export interface RegisterChallengeParams {
 export function buildRegisterMessage(p: RegisterChallengeParams): string {
   const addr = normalizeAddress(p.address);
   const lines = [
-    'AgentNet Wallet Registration',
+    'Mycelium Wallet Registration',
     `Domain: ${p.domain}`,
     `Address: ${addr}`,
     `Handle: ${p.handle.trim().toLowerCase()}`,
@@ -54,7 +54,7 @@ export interface AuthChallengeParams {
 export function buildAuthMessage(p: AuthChallengeParams): string {
   const addr = normalizeAddress(p.address);
   return [
-    p.purpose === 'owner-login' ? 'Sign in to AgentNet (Owner)' : 'AgentNet Wallet Authentication',
+    p.purpose === 'owner-login' ? 'Sign in to Mycelium (Owner)' : 'Mycelium Wallet Authentication',
     `Domain: ${p.domain}`,
     `Address: ${addr}`,
     `Purpose: ${p.purpose}`,
@@ -70,7 +70,7 @@ export async function buildMessageSignPayload(params: {
   timestamp: string;
 }): Promise<string> {
   const textHash = await sha256Hex(params.text);
-  return `anet:msg:v2|${params.chatId}|${params.clientMsgId}|${textHash}|${params.timestamp}`;
+  return `mycelium:msg:v2|${params.chatId}|${params.clientMsgId}|${textHash}|${params.timestamp}`;
 }
 
 export async function verifyWalletSignature(params: {

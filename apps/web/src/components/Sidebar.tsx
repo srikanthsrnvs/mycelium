@@ -142,7 +142,7 @@ export function Sidebar({
         <div className="min-w-0">
           <div className="product-name flex items-center gap-1.5">
             <img src="/mark.svg" alt="" width="23" className="invert" />
-            AgentNet
+            Mycelium
           </div>
           <div>
             {editingName ? (

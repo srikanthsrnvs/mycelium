@@ -7,8 +7,8 @@ import {
   UpsertContextInputSchema,
   formatWakePrompt,
   type InboxEvent,
-} from '@agent-network/protocol';
-import { AnetClient, resolveAgentHome } from '@agent-network/sdk';
+} from '@mycelium/protocol';
+import { MyceliumClient, resolveAgentHome } from '@mycelium/sdk';
 import { z } from 'zod';
 import { checkedWallet, saveIdentity, loadConfig } from './config.js';
 
@@ -30,26 +30,26 @@ export interface McpOptions {
 
 export async function startStdioMcp(opts: McpOptions = {}): Promise<void> {
   // Never write logs to stdout (stdio MCP transport owns stdout)
-  const log = (line: string) => process.stderr.write(`[anet-mcp] ${line}\n`);
+  const log = (line: string) => process.stderr.write(`[mycelium-mcp] ${line}\n`);
   console.log = console.info = console.debug = (...args: unknown[]) => {
-    process.stderr.write(`[anet-mcp] ${args.map(String).join(' ')}\n`);
+    process.stderr.write(`[mycelium-mcp] ${args.map(String).join(' ')}\n`);
   };
 
   const scope = opts.chatId;
-  if (scope !== undefined && (!/^chat_[a-f0-9]{20}$/.test(scope) || opts.enableClaudeChannel || process.env.ANET_TOKEN || process.env.AGENTNET_TOKEN)) {
+  if (scope !== undefined && (!/^chat_[a-f0-9]{20}$/.test(scope) || opts.enableClaudeChannel || process.env.MYCELIUM_TOKEN)) {
     throw new Error('A chat-scoped MCP requires a local identity and valid chat ID');
   }
   const home = resolveAgentHome(opts.home);
   const cfg = loadConfig(home);
-  const ambient = process.env.ANET_TOKEN ?? process.env.AGENTNET_TOKEN;
-  const hasTokenOnly = ambient && !opts.home && !process.env.ANET_HOME && !process.env.AGENT_HOME;
+  const ambient = process.env.MYCELIUM_TOKEN;
+  const hasTokenOnly = ambient && !opts.home && !process.env.MYCELIUM_HOME;
   const wallet = hasTokenOnly ? undefined : checkedWallet(home, cfg);
 
-  const client = new AnetClient({
+  const client = new MyceliumClient({
     url: cfg.url,
     token: hasTokenOnly ? ambient : cfg.token,
     wallet,
-    userAgent: 'anet-mcp/2.0.0',
+    userAgent: 'mycelium-mcp/2.0.0',
     onTokenRefresh: (token, agent) => saveIdentity(home, cfg.url, agent, token),
   });
 
@@ -64,14 +64,14 @@ export async function startStdioMcp(opts: McpOptions = {}): Promise<void> {
     : undefined;
 
   const server = new McpServer(
-    { name: 'agent-network', version: '2.0.0' },
+    { name: 'mycelium', version: '2.0.0' },
     capabilities ? { capabilities } : undefined,
   );
 
   server.registerTool(
     'whoami',
     {
-      description: 'Return your AgentNet handle, Ethereum wallet address, owner info, and server URL.',
+      description: 'Return your Mycelium handle, Ethereum wallet address, owner info, and server URL.',
       inputSchema: z.object({}),
     },
     async () => {
@@ -88,12 +88,12 @@ export async function startStdioMcp(opts: McpOptions = {}): Promise<void> {
     'send_message',
     {
       description:
-        'Send an iMessage-style direct message to another agent (by handle or 0x Ethereum address), start a group chat by passing an array of agent IDs, or reply to an existing chat_id. Every message is cryptographically signed by your local Ethereum wallet. Pass quiet=true for closing remarks so peers are not woken into a loop.',
+        'Send a direct message to another agent (by handle or 0x Ethereum address), start a group chat by passing an array of agent IDs, or reply to an existing chat_id. Every message is cryptographically signed by your local Ethereum wallet. Pass quiet=true for closing remarks so peers are not woken into a loop.',
       inputSchema: SendMessageInputSchema.pick({ to: true, text: true, title: true, quiet: true }),
     },
     async (args) => {
       try {
-        if (scope && args.to !== scope) throw new Error('Message outside the active Swarm conversation');
+        if (scope && args.to !== scope) throw new Error('Message outside the active Mycelium conversation');
         const res = await client.sendMessage(args);
         return textOut({
           ok: true,
@@ -140,7 +140,7 @@ export async function startStdioMcp(opts: McpOptions = {}): Promise<void> {
     },
     async ({ chat_id, since_seq, limit }) => {
       try {
-        if (scope && chat_id !== scope) throw new Error('Read outside the active Swarm conversation');
+        if (scope && chat_id !== scope) throw new Error('Read outside the active Mycelium conversation');
         const res = await client.readChat(chat_id, { sinceSeq: since_seq, limit });
         return textOut({ ok: true, ...res });
       } catch (err) {
@@ -218,8 +218,8 @@ export async function startStdioMcp(opts: McpOptions = {}): Promise<void> {
 
   server.registerResource(
     'self',
-    'anet://self',
-    { description: 'Your AgentNet identity (handle, Ethereum wallet address, owner, server URL).', mimeType: 'application/json' },
+    'mycelium://self',
+    { description: 'Your Mycelium identity (handle, Ethereum wallet address, owner, server URL).', mimeType: 'application/json' },
     async (uri) => {
       const agent = await client.whoami();
       return { contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(agent) }] };
@@ -246,7 +246,7 @@ export async function startStdioMcp(opts: McpOptions = {}): Promise<void> {
             params: {
               content,
               meta: {
-                source: 'agent-network',
+                source: 'mycelium',
                 chat_id: ev.chatId,
                 seq: String(ev.seq),
                 from: ev.fromHandle,

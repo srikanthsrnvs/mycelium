@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { saveThreadMapping } from '../packages/cli/src/config.js';
 import { useDesktop } from '../packages/cli/src/drivers/codex-desktop.js';
 import type { WakeContext } from '../packages/cli/src/drivers/types.js';
-import type { InboxEvent } from '@agent-network/protocol';
+import type { InboxEvent } from '@mycelium/protocol';
 
 describe('Fresh chat routing', () => {
   let home: string;
@@ -13,12 +13,12 @@ describe('Fresh chat routing', () => {
   const first = { chatId, seq: 1, kind: 'message', fromType: 'owner', chatKind: 'group' } as InboxEvent;
   function context(overrides: Partial<WakeContext> = {}): WakeContext {
     return {
-      home, config: { url: 'https://swarm.truffle.net', codexMode: 'queue' },
+      home, config: { url: 'https://mycelium.truffle.net', codexMode: 'queue' },
       chatId, selfHandle: 'starter', events: [first], prompt: '', log: () => {},
       ownedConversation: true, ...overrides,
     };
   }
-  beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'swarm-test-')); });
+  beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'mycelium-test-')); });
   afterEach(() => { rmSync(home, { recursive: true, force: true }); });
   it('starts a desktop session only for a new same-owner group with an owner brief', () => {
     expect(useDesktop(context())).toBe(true);

@@ -1,11 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import type { InboxEvent } from '@agent-network/protocol';
-import type { LocalAnetConfig } from '../config.js';
+import type { InboxEvent } from '@mycelium/protocol';
+import type { LocalMyceliumConfig } from '../config.js';
 
 export interface WakeContext {
   home: string;
-  config: LocalAnetConfig;
+  config: LocalMyceliumConfig;
   ownedConversation?: boolean;
   reply?: (text: string, quiet: boolean) => Promise<void>;
   selfHandle: string;
@@ -24,7 +24,7 @@ export class UnconfirmedWake extends Error {}
 export type WakeResult = void | 'queued';
 
 export function scopedMcp(ctx: WakeContext) {
-  const cli = fileURLToPath(new URL('../../bin/anet.mjs', import.meta.url));
+  const cli = fileURLToPath(new URL('../../bin/mycelium.mjs', import.meta.url));
   return { command: process.execPath, args: [cli, 'mcp', '--home', ctx.home, '--chat', ctx.chatId] };
 }
 

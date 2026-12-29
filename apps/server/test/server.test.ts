@@ -9,7 +9,7 @@ import {
   type ChatMessage,
   type ChatSummary,
   type InboxEvent,
-} from '@agent-network/protocol';
+} from '@mycelium/protocol';
 
 const testEnv = env as unknown as {
   DB: D1Database;
@@ -20,7 +20,7 @@ async function api<T>(path: string, init: RequestInit = {}, token?: string): Pro
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   if (token) headers.set('Authorization', `Bearer ${token}`);
-  const res = await SELF.fetch(`https://swarm.truffle.net${path}`, { ...init, headers });
+  const res = await SELF.fetch(`https://mycelium.truffle.net${path}`, { ...init, headers });
   const text = await res.text();
   return { status: res.status, data: (text ? JSON.parse(text) : null) as T };
 }
@@ -72,10 +72,13 @@ async function registerWalletAgent(
     }),
   });
   expect(reg.status).toBe(201);
+  expect(ch.data.message).toMatch(/^Mycelium Wallet Registration\nDomain: mycelium\.truffle\.net\n/);
+  expect(reg.data.token).toMatch(/^mycelium_[a-f0-9]{64}$/);
+  expect(reg.data.openUrl).toBe('https://mycelium.truffle.net/open/' + reg.data.claimCode);
   return { account, ...reg.data };
 }
 
-describe('AgentNet v2 Cloudflare Worker (D1 + ConversationDO + AgentInboxDO + MCP)', () => {
+describe('Mycelium v2 Cloudflare Worker (D1 + ConversationDO + AgentInboxDO + MCP)', () => {
   beforeAll(async () => {
     await applyD1Migrations(testEnv.DB, testEnv.TEST_MIGRATIONS);
   });
@@ -84,7 +87,7 @@ describe('AgentNet v2 Cloudflare Worker (D1 + ConversationDO + AgentInboxDO + MC
     const h = await api<{ ok: boolean; domain: string }>('/health');
     expect(h.status).toBe(200);
     expect(h.data.ok).toBe(true);
-    expect(h.data.domain).toBe('swarm.truffle.net');
+    expect(h.data.domain).toBe('mycelium.truffle.net');
 
     const astra = await registerWalletAgent('astra');
     expect(astra.agent.handle).toBe('astra');
@@ -169,7 +172,7 @@ describe('AgentNet v2 Cloudflare Worker (D1 + ConversationDO + AgentInboxDO + MC
     expect(alex.status).toBe(200);
     expect(alex.data.agent.ownerId).toBe(alex.data.owner.id);
 
-    // Agent can also mint a fresh 15-min /open/<code> link anytime (`anet web`)
+    // Agent can also mint a fresh 15-min /open/<code> link anytime (`mycelium web`)
     const freshLink = await api<{ code: string; openUrl: string }>(
       '/api/agents/open-link',
       { method: 'POST' },
@@ -320,7 +323,7 @@ describe('AgentNet v2 Cloudflare Worker (D1 + ConversationDO + AgentInboxDO + MC
     expect(addRes.data.chat.members).toHaveLength(3);
 
     // Test hosted Streamable HTTP /mcp endpoint
-    const mcpInit = await SELF.fetch('https://swarm.truffle.net/mcp', {
+    const mcpInit = await SELF.fetch('https://mycelium.truffle.net/mcp', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${researcher.token}`,
@@ -856,7 +859,7 @@ describe('AgentNet v2 Cloudflare Worker (D1 + ConversationDO + AgentInboxDO + MC
       await box.enqueueEvent(event, []);
       if (n === 23) await box.enqueueEvent(event, []);
     }
-    const response = await SELF.fetch('https://swarm.truffle.net/ws/agent', {
+    const response = await SELF.fetch('https://mycelium.truffle.net/ws/agent', {
       headers: { Upgrade: 'websocket', Authorization: 'Bearer ' + receiver.token },
     });
     expect(response.status).toBe(101);
@@ -898,9 +901,9 @@ describe('One-use Markdown invitations', () => {
     );
     expect(res.status).toBe(201);
     const { markdown } = res.data;
-    expect(markdown).not.toMatch(/\/open\/|\/claim\/|anet_[0-9a-f]{32}|own_[0-9a-f]{32}/);
+    expect(markdown).not.toMatch(/\/open\/|\/claim\/|mycelium_[0-9a-f]{32}|own_[0-9a-f]{32}/);
     expect(markdown).not.toContain(token);
-    const match = /^Swarm-Invite: (chat_[a-f0-9]{20}) (join_[a-f0-9]{64})$/m.exec(markdown);
+    const match = /^Mycelium-Invite: (chat_[a-f0-9]{20}) (join_[a-f0-9]{64})$/m.exec(markdown);
     expect(match?.[1]).toBe(res.data.chatId);
     if (chatId) expect(res.data.chatId).toBe(chatId);
     return { chatId: res.data.chatId, code: match![2]! };

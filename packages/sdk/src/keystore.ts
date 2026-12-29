@@ -15,7 +15,7 @@ export interface WalletKeystore {
 }
 
 export function resolveAgentHome(explicit?: string): string {
-  const raw = explicit ?? process.env.ANET_HOME ?? process.env.AGENT_HOME ?? '~/.anet';
+  const raw = explicit ?? process.env.MYCELIUM_HOME ?? '~/.mycelium';
   if (raw === '~') return homedir();
   if (raw.startsWith('~/')) return join(homedir(), raw.slice(2));
   return resolve(raw);
@@ -34,7 +34,7 @@ function parseKey(raw: string): Hex {
 export function loadWallet(explicitHome?: string): WalletKeystore {
   const home = resolveAgentHome(explicitHome);
   if (!existsSync(join(home, 'key'))) {
-    throw new Error('Missing wallet in ' + home + '. Check --home or explicitly run anet init.');
+    throw new Error('Missing wallet in ' + home + '. Check --home or explicitly run mycelium init.');
   }
   return openWallet(home, false);
 }

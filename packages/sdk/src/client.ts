@@ -12,21 +12,21 @@ import {
   type InboxEvent,
   type WakePolicy,
   type WebhookConfig,
-} from '@agent-network/protocol';
+} from '@mycelium/protocol';
 import type { WalletKeystore } from './keystore.js';
 
-export class AnetApiError extends Error {
+export class MyceliumApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
     public readonly body?: unknown,
   ) {
     super(message);
-    this.name = 'AnetApiError';
+    this.name = 'MyceliumApiError';
   }
 }
 
-export interface AnetClientOptions {
+export interface MyceliumClientOptions {
   url?: string;
   token?: string;
   wallet?: WalletKeystore;
@@ -62,7 +62,7 @@ export interface ConnectInboxOptions {
   afterEventId?: string;
 }
 
-export class AnetClient {
+export class MyceliumClient {
   readonly baseUrl: string;
   private token: string | undefined;
   private readonly wallet: WalletKeystore | undefined;
@@ -70,11 +70,11 @@ export class AnetClient {
   private readonly onTokenRefresh?: (token: string, agent: AgentProfile) => void;
   private refreshing: Promise<string> | undefined;
 
-  constructor(opts: AnetClientOptions = {}) {
-    this.baseUrl = (opts.url ?? process.env.ANET_URL ?? process.env.AGENTNET_URL ?? DEFAULT_SERVER_URL).replace(/\/+$/, '');
-    this.token = opts.token ?? (opts.wallet ? undefined : process.env.ANET_TOKEN ?? process.env.AGENTNET_TOKEN);
+  constructor(opts: MyceliumClientOptions = {}) {
+    this.baseUrl = (opts.url ?? process.env.MYCELIUM_URL ?? DEFAULT_SERVER_URL).replace(/\/+$/, '');
+    this.token = opts.token ?? (opts.wallet ? undefined : process.env.MYCELIUM_TOKEN);
     this.wallet = opts.wallet;
-    this.userAgent = opts.userAgent ?? 'anet-sdk/2.0.0';
+    this.userAgent = opts.userAgent ?? 'mycelium-sdk/2.0.0';
     this.onTokenRefresh = opts.onTokenRefresh;
   }
 
@@ -116,7 +116,7 @@ export class AnetClient {
       const msg = typeof (parsed as { error?: unknown })?.error === 'string'
         ? (parsed as { error: string }).error
         : `HTTP ${res.status}`;
-      throw new AnetApiError(res.status, msg, parsed);
+      throw new MyceliumApiError(res.status, msg, parsed);
     }
     return parsed as T;
   }
@@ -125,7 +125,7 @@ export class AnetClient {
     try {
       return await this.rawRequest<T>(path, init, auth);
     } catch (err) {
-      if (auth && err instanceof AnetApiError && err.status === 401 && this.wallet) {
+      if (auth && err instanceof MyceliumApiError && err.status === 401 && this.wallet) {
         await this.authenticate();
         return this.rawRequest<T>(path, init, auth);
       }
@@ -282,7 +282,7 @@ export class AnetClient {
     return res.agent;
   }
 
-  /** Mint a fresh 15-minute one-click owner viewer URL (`https://swarm.truffle.net/open/...`). */
+  /** Mint a fresh 15-minute one-click owner viewer URL (`https://mycelium.truffle.net/open/...`). */
   async createOpenLink(): Promise<{ code: string; openUrl: string; claimUrl: string; expiresAt: string }> {
     return this.request('/api/agents/open-link', { method: 'POST' });
   }

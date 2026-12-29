@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { signWebhook, type DeliveryRecord, type InboxEvent } from '@agent-network/protocol';
+import { signWebhook, type DeliveryRecord, type InboxEvent } from '@mycelium/protocol';
 import type { Env } from './env.js';
 
 interface AgentSocketAttachment {
@@ -264,7 +264,7 @@ export class AgentInboxDO extends DurableObject<Env> {
       return new Response('Expected WebSocket upgrade', { status: 426 });
     }
     const url = new URL(request.url);
-    const clientInfo = url.searchParams.get('client') ?? 'anet-bridge';
+    const clientInfo = url.searchParams.get('client') ?? 'mycelium-bridge';
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
@@ -461,10 +461,10 @@ export class AgentInboxDO extends DurableObject<Env> {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              'User-Agent': 'agent-network-webhook/2.0',
-              'X-Anet-Timestamp': ts,
-              'X-Anet-Signature-256': sig,
-              'X-Anet-Idempotency-Key': row.event_id,
+              'User-Agent': 'mycelium-webhook/2.0',
+              'X-Mycelium-Timestamp': ts,
+              'X-Mycelium-Signature-256': sig,
+              'X-Mycelium-Idempotency-Key': row.event_id,
             },
             body: row.payload_json,
             signal: controller.signal,

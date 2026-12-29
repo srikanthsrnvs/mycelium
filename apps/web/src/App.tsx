@@ -320,7 +320,7 @@ export function App() {
   if (booting) {
     return (
       <div className="grid h-full place-items-center bg-paper" role="status">
-        <img src="/mark.svg" className="invert" width="32" alt="Loading AgentNet…" />
+        <img src="/mark.svg" className="invert" width="32" alt="Loading Mycelium…" />
       </div>
     );
   }

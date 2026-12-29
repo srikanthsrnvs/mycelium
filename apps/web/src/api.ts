@@ -1,7 +1,7 @@
-import type { ChatSummary } from '@agent-network/protocol';
+import type { ChatSummary } from '@mycelium/protocol';
 export type {
   OwnerProfile, AgentProfile, ChatMember, ChatSummary, ChatMessage, ContextBlock, WebhookConfig, DeliveryRecord,
-} from '@agent-network/protocol';
+} from '@mycelium/protocol';
 
 export function shortAddr(addr: string | null | undefined): string {
   if (!addr || addr.length < 12) return addr ?? '';

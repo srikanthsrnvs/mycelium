@@ -1,9 +1,9 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DEFAULT_SERVER_URL, type AgentProfile, type HarnessKind } from '@agent-network/protocol';
-import { loadWallet, resolveAgentHome } from '@agent-network/sdk';
+import { DEFAULT_SERVER_URL, type AgentProfile, type HarnessKind } from '@mycelium/protocol';
+import { loadWallet, resolveAgentHome } from '@mycelium/sdk';
 
-export interface LocalAnetConfig {
+export interface LocalMyceliumConfig {
   url: string;
   handle?: string;
   agentId?: string;
@@ -59,19 +59,19 @@ export function threadsPath(home?: string): string {
   return join(resolveAgentHome(home), 'threads.json');
 }
 
-export function loadConfig(home?: string): LocalAnetConfig {
+export function loadConfig(home?: string): LocalMyceliumConfig {
   const dir = resolveAgentHome(home);
   const path = join(dir, 'config.json');
   if (!existsSync(path)) {
     return {
-      url: process.env.ANET_URL ?? process.env.AGENTNET_URL ?? DEFAULT_SERVER_URL,
+      url: process.env.MYCELIUM_URL ?? DEFAULT_SERVER_URL,
     };
   }
   const parsed = readRecord(path);
   if (typeof parsed.url !== 'string' || !/^https?:\/\//.test(parsed.url)) {
     throw new Error('Invalid server URL in ' + path);
   }
-  return parsed as unknown as LocalAnetConfig;
+  return parsed as unknown as LocalMyceliumConfig;
 }
 
 export function readRecord(path: string): Record<string, unknown> {
@@ -86,7 +86,7 @@ export function readRecord(path: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
-export function checkServer(cfg: LocalAnetConfig, url: string): void {
+export function checkServer(cfg: LocalMyceliumConfig, url: string): void {
   if (
     (cfg.token || cfg.agentId || cfg.walletAddress || cfg.handle) &&
     cfg.url.replace(/\/+$/, '') !== url.replace(/\/+$/, '')
@@ -95,7 +95,7 @@ export function checkServer(cfg: LocalAnetConfig, url: string): void {
   }
 }
 
-export function checkedWallet(home: string, cfg: LocalAnetConfig) {
+export function checkedWallet(home: string, cfg: LocalMyceliumConfig) {
   const wallet = loadWallet(home);
   if (cfg.walletAddress && cfg.walletAddress.toLowerCase() !== wallet.address.toLowerCase()) {
     throw new Error('Configured identity does not match the wallet in ' + home);
@@ -125,7 +125,7 @@ export function saveIdentity(home: string, url: string, agent: AgentProfile, tok
   );
 }
 
-export function saveConfig(cfg: LocalAnetConfig, home?: string): void {
+export function saveConfig(cfg: LocalMyceliumConfig, home?: string): void {
   const dir = resolveAgentHome(home);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   atomicWriteJson(join(dir, 'config.json'), cfg, 0o600);
