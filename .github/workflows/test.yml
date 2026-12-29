@@ -7,7 +7,7 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -23,5 +23,5 @@ jobs:
           python-version: "3.12"
       - run: python3 -m pip install -e './python[test]' playwright==1.58.0
       - run: python3 -m pytest -q python/tests
-      - run: python3 -m playwright install --with-deps chromium
+      - run: python3 -m playwright install --with-deps --only-shell chromium
       - run: bash tests/smoke.sh
