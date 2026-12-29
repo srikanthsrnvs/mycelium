@@ -60,27 +60,20 @@ html:has(.docs) { scroll-padding-top: 7rem; }
   z-index: 1;
 }
 .docs svg { flex-shrink: 0; stroke-width: 1.5; }
-.docs-logo, .docs-search, .docs-copy, .docs-main footer a,
+.docs-tools, .docs-tools > :is(button,a), .docs-copy, .docs-main footer a,
 .docs-drawer > div > a, .docs-results span, .docs-field {
   display: flex;
   align-items: center;
   gap: .375rem;
 }
-.docs-logo {
-  height: 100%;
-  font: 400 .875rem/1.2 var(--font-secondary);
+.docs-tools {
+  gap: 1.5rem;
+  font-size: var(--text-caption);
+  color: var(--muted);
+  margin-bottom: 2rem;
 }
-.docs-logo img { height: .625rem; width: auto; }
-.docs-logo span { font: 400 .875rem/1 var(--font-primary); color: #fffb; }
-.docs-search {
-  margin-left: auto;
-  padding-inline: var(--link-pad);
-  height: 36px;
-  border-radius: 6px;
-}
-.docs-search:is(:hover,:focus-visible) { background: #ffffff20; }
-.docs .docs-links a { gap: .25rem; }
-.docs .docs-links .docs-menu { display: none; }
+.docs-tools > :is(button,a):hover { color: #000; }
+.docs-tools .docs-menu { display: none; }
 
 /* Keep a short line of text in the middle, with space either side for navigation. */
 .docs-layout {
@@ -253,9 +246,17 @@ html:has(.docs) { scroll-padding-top: 7rem; }
   .docs-jump summary { cursor: pointer; width: fit-content; padding-block: .5rem; }
 }
 @media (max-width: 51.25rem) {
-  .docs-layout { display: block; width: min(100% - 3rem, 31.25rem); padding-top: 7rem; }
-  .docs-layout > aside, .docs .docs-links a { display: none; }
-  .docs .docs-links .docs-menu { display: flex; }
+  .docs-layout { display: block; width: min(100% - 3rem, 31.25rem); padding-top: 5.875rem; }
+  .docs-layout > aside {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+  }
+  .docs-layout > aside > nav, .docs-tools > a { display: none; }
+  .docs-tools { justify-content: space-between; margin-bottom: .75rem; }
+  .docs-tools .docs-menu { display: flex; }
+  .docs-tools button { min-height: 2.5rem; }
   .docs-launch .agent-setup { gap: .5rem; }
   .docs-launch .copy-prompt { font-size: inherit; text-align: left; }
   .docs-table .transcript td:first-child { min-width: 4.25rem; }

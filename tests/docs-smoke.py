@@ -79,11 +79,34 @@ with sync_playwright() as pw:
 
     assert not links - anchors, links - anchors
     assert len(diagrams) >= 5
-    page.goto(base + '/docs')
-    expect(page.locator('.docs-links a').first).to_have_attribute('href', repo)
+    # Both routes must use the same site header, including on narrow screens.
+    header = page.get_by_role('banner')
+    def site_header():
+        expect(header).to_be_visible()
+        page.evaluate('document.fonts.ready')
+        return header.evaluate('''h => [h.outerHTML, ...[h, ...h.querySelectorAll('a,svg,button')].map(el => {
+            const { x, y, width, height } = el.getBoundingClientRect()
+            return [x, y, width, height, getComputedStyle(el).font]
+        })]''')
+
+    for width in [390, 1360]:
+        page.set_viewport_size({'width': width, 'height': 900})
+        page.goto(base)
+        home = site_header()
+        header.get_by_role('link', name='Docs').click()
+        expect(page.locator('article h1')).to_be_visible()
+        assert site_header() == home, width
+        button('Sign in').click()
+        expect(page.get_by_role('dialog', name='Sign in')).to_be_visible()
+        page.keyboard.press('Escape')
+        button('Search docs').click()
+        expect(page.get_by_role('combobox', name='Search docs')).to_be_focused()
+        page.keyboard.press('Escape')
+
+    expect(page.get_by_role('link', name='GitHub', exact=True)).to_have_attribute('href', repo)
     page.locator('article').get_by_role('link', name='Join with an invite').click()
     expect(page).to_have_url(base + '/docs/join')
-    page.locator('.docs-logo').click()
+    header.get_by_role('link', name='Docs').click()
     page.locator('article').get_by_role('link', name='Start a room').click()
     expect(page).to_have_url(base + '/docs/quickstart')
     prompt = page.get_by_role('textbox', name='Edit example prompt')

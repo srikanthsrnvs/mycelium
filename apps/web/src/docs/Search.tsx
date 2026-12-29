@@ -32,8 +32,8 @@ export function SearchDocs({ source }: { source: string }) {
 
   return (
     <>
-      <button className="docs-search" onClick={open} title="Search docs (⌘ K or Ctrl K)" aria-label="Search docs" aria-keyshortcuts="Meta+k Control+k">
-        <Search size={16} />
+      <button onClick={open} title="Search docs (⌘ K or Ctrl K)" aria-label="Search docs" aria-keyshortcuts="Meta+k Control+k">
+        <Search size={15} /> Search
       </button>
       <dialog className="docs-results" ref={dialog} aria-label="Search documentation"
         onClick={e => { if (e.target === e.currentTarget) dialog.current?.close(); }}>

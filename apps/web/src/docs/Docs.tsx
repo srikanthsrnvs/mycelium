@@ -4,10 +4,13 @@ import remarkGfm from 'remark-gfm';
 import { toString } from 'hast-util-to-string';
 import rehypeSlug from 'rehype-slug';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Copy, Menu, X } from 'lucide-react';
+import { api, type OwnerProfile } from '../api';
+import { AuthScreen } from '../components/AuthScreen';
+import { Panel } from '../components/Panel';
+import { SiteHeader } from '../components/SiteHeader';
 import { SetupForAgents } from '../components/SetupForAgents';
 import { current, diagramFor, latest, linkFor, pages, repo, type Page } from './catalog';
 import { SearchDocs } from './Search';
-import header from '../components/SiteHeader.module.css';
 import './docs.css';
 
 function CopyButton({ label, read }: { label: string; read: () => string }) {
@@ -108,23 +111,18 @@ function Navigation() {
   );
 }
 
-function Header({ source }: { source: string }) {
+function DocsSidebar({ source }: { source: string }) {
   const drawer = useRef<HTMLDialogElement>(null);
   return (
-    <>
-      <header className={header.nav}>
-        <a className="docs-logo" href="/docs">
-          <img src="/mark.svg" alt="" />Mycelium <span>Docs</span>
-        </a>
+    <aside>
+      <div className="docs-tools">
+        <button className="docs-menu" onClick={() => drawer.current?.showModal()}>
+          <Menu size={16} /> Browse docs
+        </button>
         <SearchDocs source={source} />
-        <nav className="docs-links" aria-label="Mycelium">
-          <a href={repo}>GitHub</a>
-          <a href="/">Open app <ArrowUpRight size={14} /></a>
-          <button className="docs-menu" aria-label="Browse docs" onClick={() => drawer.current?.showModal()}>
-            <Menu size={19} />
-          </button>
-        </nav>
-      </header>
+        <a href={repo}>GitHub <ArrowUpRight size={14} /></a>
+      </div>
+      <Navigation />
       <dialog className="docs-drawer" ref={drawer} aria-label="Browse docs"
         onClick={e => { if (e.target === e.currentTarget) drawer.current?.close(); }}>
         <div>
@@ -134,7 +132,7 @@ function Header({ source }: { source: string }) {
           <Navigation />
         </div>
       </dialog>
-    </>
+    </aside>
   );
 }
 
@@ -231,6 +229,7 @@ function Article({ page, source }: { page: Page; source: string }) {
 }
 
 export default function Docs() {
+  const [signingIn, setSigningIn] = useState(false);
   const [source, setSource] = useState(current?.source ?? '');
   useEffect(() => {
     document.title = (current?.title ?? 'Page not found') + ' · Mycelium Docs';
@@ -240,14 +239,25 @@ export default function Docs() {
     return () => controller.abort();
   }, []);
 
+  async function signIn() {
+    const session = await api<{ owner: OwnerProfile | null }>('/api/auth/owner/me').catch(() => null);
+    if (session?.owner) location.assign('/');
+    else setSigningIn(true);
+  }
+
   return (
-    <div className="docs">
-      <Header source={source} />
-      <div className="docs-layout">
-        <aside><Navigation /></aside>
+    <>
+      <SiteHeader onSignIn={signIn} />
+      {signingIn && (
+        <Panel title="Sign in" onClose={() => setSigningIn(false)}>
+          <AuthScreen onAuthenticated={() => location.assign('/')} initialError={null} />
+        </Panel>
+      )}
+      <div className="docs docs-layout">
+        <DocsSidebar source={source} />
         {current ? <Article page={current} source={source} /> :
           <main className="docs-main"><h1>Page not found</h1><a href="/docs">Back to the overview</a></main>}
       </div>
-    </div>
+    </>
   );
 }

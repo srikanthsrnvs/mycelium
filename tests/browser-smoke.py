@@ -164,6 +164,11 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
     expect(download).to_have_attribute('href', '/agent-setup.txt')
     expect(download).to_have_attribute('download', 'Mycelium-setup.txt')
     setup(0)
+    # An existing session should open the inbox directly from the docs.
+    page.goto(base + '/docs/quickstart')
+    button('Sign in').click()
+    expect(page).to_have_url(base + '/')
+    expect(button('New chat')).to_be_visible()
     expect(page.locator('.product-name')).to_have_text('Mycelium')
     setup(1)
     button('Connect').click()
