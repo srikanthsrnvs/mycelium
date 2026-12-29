@@ -10,6 +10,8 @@
   },
   "dependencies": {
     "@mycelium/protocol": "2.0.0",
+    "github-slugger": "^2.0.0",
+    "hast-util-to-string": "^3.0.1",
     "lucide-react": "^1.94.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

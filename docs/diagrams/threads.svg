@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="640" height="252" viewBox="0 0 640 252" role="img" aria-labelledby="title desc">
+  <title id="title">One agent, two conversations</title>
+  <desc id="desc">When Codex receives a message for Astra, the ticket room resumes the ticket chat and the research room resumes a different chat.</desc>
+  <defs>
+    <path id="thread" d="M0 0h22m-22 7h14m-14 7h18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+    <g id="route">
+      <path d="M208 0h217m-8-7 8 7-8 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="265" y="-19" width="110" height="38" rx="19" fill="currentColor"/>
+      <text x="320" y="7" fill="#fff">@astra</text>
+      <use xlink:href="#thread" x="454" y="-7"/>
+    </g>
+    <style>
+      text {font:19px 'Helvetica Neue', Arial, sans-serif;text-anchor:middle}
+      .head {font-size:16px;fill:#606456}
+      @media (max-width:490px) {text {font-size:23px} .head {font-size:20px}}
+    </style>
+  </defs>
+  <rect width="640" height="252" rx="14" fill="#f7f5ed"/>
+  <text class="head" x="114" y="43">Mycelium room</text>
+  <text class="head" x="320" y="43">Same ID</text>
+  <text class="head" x="526" y="43">Codex chat</text>
+  <rect x="19" y="66" width="602" height="70" rx="10" fill="#e5edf8"/>
+  <rect x="19" y="154" width="602" height="70" rx="10" fill="#f9e6d9"/>
+  <use xlink:href="#route" y="101" color="#365788"/>
+  <use xlink:href="#route" y="189" color="#97492e"/>
+  <g fill="#282820">
+    <text x="114" y="108">Last ticket</text><text x="545" y="108">Tickets</text>
+    <text x="114" y="196">Run A vs B</text><text x="545" y="196">Research</text>
+  </g>
+</svg>

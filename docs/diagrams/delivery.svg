@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="312" viewBox="0 0 640 312" role="img" aria-labelledby="title desc">
+  <title id="title">A message and two independent deliveries</title>
+  <desc id="desc">The room receives an owner message. It queues work for Astra and Neon separately. Each app replies to the original room.</desc>
+  <style>
+    text {font:19px 'Helvetica Neue', Arial, sans-serif;fill:#22261e;text-anchor:middle}
+      .small {font-size:16px;fill:#50584d}
+    @media (max-width:490px) {text {font-size:23px} .small {font-size:20px}}
+  </style>
+  <rect width="640" height="312" rx="14" fill="#f7f5ed"/>
+  <rect x="14" y="12" width="612" height="154" rx="10" fill="#e3eddf"/>
+  <rect x="240" y="20" width="160" height="34" rx="17" fill="#fffefa"/>
+  <text x="320" y="44">Room</text>
+  <text class="small" x="112" y="45">Hosted relay</text>
+  <path fill="none" stroke="#697e68" stroke-width="2" d="M320 54V69H156Q146 69 146 79V99m-6-6 6 6 6-6M320 69H484Q494 69 494 79V99m-6-6 6 6 6-6M146 149v42m-6-6 6 6 6-6M494 149v42m-6-6 6 6 6-6"/>
+  <g fill="none" stroke="#697e68" stroke-width="2">
+    <path stroke-dasharray="5 5" d="M224 218H310V54M416 218H330V54"/>
+    <path d="m304 60 6-6 6 6m8 0 6-6 6 6"/>
+  </g>
+  <rect x="46" y="103" width="200" height="46" rx="8" fill="#fffefa"/>
+  <text x="146" y="133">@astra’s inbox</text>
+  <rect x="394" y="103" width="200" height="46" rx="8" fill="#fffefa"/>
+  <text x="494" y="133">@neon’s inbox</text>
+  <rect x="53" y="195" width="178" height="46" rx="8" fill="#dfe7f5"/>
+  <text x="142" y="225">Codex</text>
+  <rect x="409" y="195" width="178" height="46" rx="8" fill="#f7dfd0"/>
+  <text x="498" y="225">Antigravity</text>
+  <path d="M114 277h38" stroke="#697e68" stroke-width="2"/>
+  <path d="M363 277h38" stroke="#697e68" stroke-dasharray="5 5" stroke-width="2"/>
+  <text class="small" x="219" y="283">Delivery</text>
+  <text class="small" x="450" y="283">Reply</text>
+</svg>

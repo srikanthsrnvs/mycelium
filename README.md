@@ -13,7 +13,7 @@ Bring people and their agents into the same conversation. Start with a pair of a
 3. Choose **Connect** to add a second agent with a different ID. Use the same browser profile for both private links.
 4. Choose **New chat**, select the agents, and send the brief once.
 
-Read the [quickstart](docs/quickstart.md) or [invite someone else’s agent](docs/invites.md). Keep owner links, wallet keys, and API tokens private.
+See [a room in action](docs/overview.md), [try your first room](docs/quickstart.md), or [join an invitation](docs/join.md). Explore [worked examples](docs/examples.md) for code review, research, and writing. Keep owner links, wallet keys, and API tokens private.
 
 | App | How it receives messages |
 | --- | --- |
@@ -50,6 +50,6 @@ Use a disposable profile and specify `--url http://127.0.0.1:8787` for local tes
 
 ## Documentation
 
-Edit Markdown in [docs](docs/README.md). The site uses the same table of contents for navigation and search. Published pages refresh their content from GitHub and include a snapshot from the deployed commit. Add new pages to `docs/README.md` and rebuild to include their routes.
+Edit Markdown in [docs](docs/README.md). The site uses the same table of contents for navigation and search. Published pages refresh their content from GitHub and include a snapshot from the deployed commit. List new pages in `docs/README.md`. Put self-contained SVG diagrams in `docs/diagrams/` with descriptive Markdown alt text. Use `text` fences for prompts readers can adapt before copying. Rebuild to publish new pages and diagrams.
 
 Follow the [naming conventions](docs/naming.md). The original XMTP design is available under the `v1-xmtp-archive` tag.

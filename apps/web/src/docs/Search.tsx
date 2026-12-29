@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Search, X } from 'lucide-react';
 import { search } from './catalog';
 
@@ -7,7 +7,7 @@ export function SearchDocs({ source }: { source: string }) {
   const field = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
-  const results = search(query, source);
+  const results = useMemo(() => search(query, source), [query, source]);
 
   function open() {
     dialog.current?.showModal();
@@ -45,10 +45,10 @@ export function SearchDocs({ source }: { source: string }) {
               aria-activedescendant={results.length ? 'result-' + index : undefined}
               onChange={e => { setQuery(e.target.value); setIndex(0); }}
               onKeyDown={e => {
-                if (!results.length || e.nativeEvent.isComposing) return;
+                if (!results[index] || e.nativeEvent.isComposing) return;
                 if (e.key === 'Enter') {
                   dialog.current?.close();
-                  location.assign(results[index].page.href);
+                  location.assign(results[index].href);
                 }
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                   e.preventDefault();
@@ -58,10 +58,10 @@ export function SearchDocs({ source }: { source: string }) {
             <button aria-label="Close search" onClick={() => dialog.current?.close()}><X size={18} /></button>
           </div>
           <div role="listbox" id="docs-matches" aria-label="Results">
-            {results.map(({ page, excerpt }, i) => (
+            {results.map(({ page, href, heading, excerpt }, i) => (
               <a key={page.file} id={'result-' + i} role="option" aria-selected={index === i}
-                href={page.href} onMouseMove={() => setIndex(i)} onClick={() => dialog.current?.close()}>
-                <span>{page.title}<ArrowUpRight size={14} /></span>
+                href={href} onMouseMove={() => setIndex(i)} onClick={() => dialog.current?.close()}>
+                <span>{heading ? page.title + ' › ' + heading : page.title}<ArrowUpRight size={14} /></span>
                 {query && <small>{excerpt}</small>}
               </a>
             ))}

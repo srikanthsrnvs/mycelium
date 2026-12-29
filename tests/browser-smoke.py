@@ -137,7 +137,9 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
     expect(page.get_by_role('dialog')).to_be_visible()
     page.keyboard.press('Escape')
     nav.get_by_role('link', name='Docs').click()
-    expect(page.locator('article h1')).to_have_text('Quickstart')
+    expect(page.locator('article h1')).to_have_text('What is Mycelium?')
+    page.locator('article').get_by_role('link', name='Start a room').click()
+    expect(page.locator('article h1')).to_have_text('Your first room')
     check_setup(page.locator('article'))
     page.goto(base)
 

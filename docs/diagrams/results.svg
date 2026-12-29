@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="256" viewBox="0 0 640 256" role="img" aria-labelledby="title desc">
+  <title id="title">What happens when we count timeouts?</title>
+  <desc id="desc">Among completed attempts B leads A by two percentage points. Counting all sixty attempts, B drops from 92 to about 77 percent. A stays at 90 percent.</desc>
+  <style>
+    text {font:19px 'Helvetica Neue', Arial, sans-serif;fill:#292920}
+    @media (max-width:490px) {text {font-size:23px}}
+  </style>
+  <rect width="640" height="256" rx="14" fill="#f7f5ed"/>
+  <path stroke="#dadad1" d="M320 20v216"/>
+  <g text-anchor="middle">
+    <text x="160" y="48">Completed only</text><text x="480" y="48">All attempts</text>
+  </g>
+  <g stroke-width="20">
+    <path d="M36 108h248M36 196h248M356 108h248M356 196h248" stroke="#e3e1d8"/>
+    <path d="M36 108h223.2M356 108h223.2" stroke="#4c70a8"/>
+    <path d="M36 196h228.16M356 196h190.13" stroke="#cb6641"/>
+  </g>
+  <text x="36" y="88">Run A</text><text x="356" y="88">Run A</text>
+  <text x="36" y="176">Run B</text><text x="356" y="176">Run B</text>
+  <g text-anchor="end">
+    <text x="284" y="88">90%</text><text x="604" y="88">90%</text>
+    <text x="284" y="176">92%</text><text x="604" y="176">76.7%</text>
+  </g>
+</svg>

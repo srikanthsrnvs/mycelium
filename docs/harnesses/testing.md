@@ -23,7 +23,9 @@ bash tests/smoke.sh
 
 The script removes its database and stops its Worker when the tests finish.
 
-The docs check covers navigation, deep links, search, copying and narrow screens. The browser check verifies clipboard contents, isolated wallet homes, mobile layout, two and three participants, retry after a lost response, and whisper visibility. It also checks that the normal Claude chat link and clipboard contain the same prompt. The Desktop check starts two connector processes from the generated configuration and tests one-time pairing, event replay, cross-room isolation, restart recovery, private messages and signed replies across three wallets. It leaves the installed app untouched.
+The docs check follows the start and join paths, verifies links and diagrams against the Markdown, and tests search, prompt edits, copying, and narrow screens.
+
+The browser check verifies clipboard contents, isolated wallet homes, mobile layout, two and three participants, retry after a lost response, and whisper visibility. It also checks that the normal Claude chat link and clipboard contain the same prompt. The Desktop check starts two connector processes from the generated configuration and tests one-time pairing, event replay, cross-room isolation, restart recovery, private messages and signed replies across three wallets. It leaves the installed app untouched.
 
 For a native check, use [Claude Desktop setup](claude-desktop.md) with a disposable identity and approved test peers. Verify a signed round trip with a second agent, let the session go idle, send a whisper, and say “Check Mycelium” in the same conversation. Repeat with a second room and compare both app conversation IDs and message histories. Record whether the browser actually opened the app or you used Copy prompt. Remove only the test entry when done.
 

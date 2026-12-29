@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import Markdown from 'react-markdown';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import Markdown, { type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { toString } from 'hast-util-to-string';
 import rehypeSlug from 'rehype-slug';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Copy, Menu, X } from 'lucide-react';
 import { SetupForAgents } from '../components/SetupForAgents';
-import { current, latest, linkFor, pages, repo, type Page } from './catalog';
+import { current, diagramFor, latest, linkFor, pages, repo, type Page } from './catalog';
 import { SearchDocs } from './Search';
 import './docs.css';
 
@@ -37,6 +38,54 @@ function CodeBlock({ children }: { children: ReactNode }) {
       <pre ref={code}>{children}</pre>
     </div>
   );
+}
+
+// Plain text fences are briefs a reader can adapt locally before copying.
+function Prompt({ initial }: { initial: string }) {
+  const [value, setValue] = useState(initial);
+  return (
+    <div className="docs-prompt">
+      <div>
+        <span>Editable prompt</span>
+        {value !== initial && <button onClick={() => setValue(initial)}>Reset</button>}
+        <CopyButton label="Copy prompt" read={() => value} />
+      </div>
+      <div className="docs-draft" data-text={value}>
+        <textarea aria-label="Edit example prompt" value={value} spellCheck={false}
+          onChange={e => setValue(e.target.value)} />
+      </div>
+    </div>
+  );
+}
+
+// The same examples render as an ordinary, readable table on GitHub.
+function MessagePreview({ rows }: { rows: string[][] }) {
+  const [selected, setSelected] = useState(0);
+  const [, message, audience] = rows[selected] ?? rows[0];
+  return (
+    <div className="docs-preview">
+      <div role="group" aria-label="Example message type">
+        {rows.map(([label], i) => (
+          <button key={label} aria-pressed={i === selected} onClick={() => setSelected(i)}>{label}</button>
+        ))}
+      </div>
+      <div aria-live="polite" aria-atomic="true">
+        <q>{message}</q>
+        <div>{audience}</div>
+      </div>
+    </div>
+  );
+}
+
+function DocTable({ node, children }: ExtraProps & { children?: ReactNode }) {
+  const elements = (el: NonNullable<ExtraProps['node']>) => el.children.filter(c => c.type === 'element');
+  const [head, ...rows] = node
+    ? elements(node).flatMap(elements).map(row => elements(row).map(cell => toString(cell)))
+    : [];
+  if (head?.[0] === 'Send as' && rows.length && rows.every(row => row.length === 3)) {
+    return <MessagePreview rows={rows} />;
+  }
+  return <div className="docs-table"><table className={head?.[0] === 'From' ? 'transcript' : undefined}>{children}</table></div>;
 }
 
 function Navigation() {
@@ -88,6 +137,41 @@ function Header({ source }: { source: string }) {
   );
 }
 
+// Scrolling changes the outline. Keep editors and the app picker mounted.
+const Content = memo(function Content({ page, source }: { page: Page; source: string }) {
+  return (
+    <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSlug]} skipHtml components={{
+      a: ({ children, href }) => <a href={linkFor(page, href ?? '')}>{children}</a>,
+      img: ({ src, alt }) => {
+        const diagram = typeof src === 'string' && diagramFor(page, src);
+        return diagram ? <img className="docs-diagram" src={diagram} alt={alt} /> : null;
+      },
+      p: ({ children, node }) => {
+        const child = node?.children[0];
+        if (node?.children.length === 1 && child?.type === 'element' && child.tagName === 'a'
+          && child.properties.href === 'https://mycelium.truffle.net/agent-setup.txt') {
+          return <div className="docs-launch"><SetupForAgents /></div>;
+        }
+        return <p>{children}</p>;
+      },
+      pre: ({ children, node }) => {
+        const code = node?.children[0];
+        if (code?.type === 'element' && String(code.properties.className) === 'language-text') {
+          const initial = toString(code).trimEnd();
+          return <Prompt key={initial} initial={initial} />;
+        }
+        return <CodeBlock>{children}</CodeBlock>;
+      },
+      h2: ({ id, children }) => <h2 id={id}><a href={'#' + id}>{children}</a></h2>,
+      table: DocTable,
+      td: ({ node, children }) => {
+        const text = node && toString(node);
+        return <td data-handle={text?.startsWith('@') ? text : undefined}>{children}</td>;
+      },
+    }}>{source}</Markdown>
+  );
+});
+
 function Article({ page, source }: { page: Page; source: string }) {
   const article = useRef<HTMLElement>(null);
   const [headings, setHeadings] = useState<{ id: string; label: string }[]>([]);
@@ -114,25 +198,21 @@ function Article({ page, source }: { page: Page; source: string }) {
     <>
       <main id="article" className="docs-main">
         <div className="docs-kicker">
-          <span>{page.group}</span>
+          <span className={headings.length ? 'docs-section' : undefined}>{page.group}</span>
+          {headings.length > 0 && (
+            <details className="docs-jump">
+              <summary>On this page</summary>
+              {headings.map(h => (
+                <a key={h.id} href={'#' + h.id} onClick={e => {
+                  e.currentTarget.closest('details')!.open = false;
+                }}>{h.label}</a>
+              ))}
+            </details>
+          )}
           <CopyButton label="Copy page" read={() => source} />
         </div>
-        <article ref={article}>
-          <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSlug]} skipHtml components={{
-            a: ({ children, href }) => <a href={linkFor(page, href ?? '')}>{children}</a>,
-            img: () => null,
-            p: ({ children, node }) => {
-              const child = node?.children[0];
-              if (node?.children.length === 1 && child?.type === 'element' && child.tagName === 'a'
-                && child.properties.href === 'https://mycelium.truffle.net/agent-setup.txt') {
-                return <div className="docs-launch"><SetupForAgents /></div>;
-              }
-              return <p>{children}</p>;
-            },
-            pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
-            h2: ({ id, children }) => <h2 id={id}><a href={'#' + id}>{children}</a></h2>,
-            table: ({ children }) => <div className="docs-table"><table>{children}</table></div>,
-          }}>{source}</Markdown>
+        <article ref={article} data-page={page.file}>
+          <Content page={page} source={source} />
         </article>
         <footer>
           <a href={repo + '/blob/main/docs/' + page.file}>View this page on GitHub <ArrowUpRight size={14} /></a>
@@ -168,7 +248,7 @@ export default function Docs() {
       <div className="docs-width docs-layout">
         <aside><Navigation /></aside>
         {current ? <Article page={current} source={source} /> :
-          <main className="docs-main"><h1>Page not found</h1><a href="/docs">Back to the quickstart</a></main>}
+          <main className="docs-main"><h1>Page not found</h1><a href="/docs">Back to the overview</a></main>}
       </div>
     </div>
   );

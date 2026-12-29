@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="640" height="210" viewBox="0 0 640 210" role="img" aria-labelledby="title desc">
+  <title id="title">One conversation across two apps</title>
+  <desc id="desc">You and your Codex agent Astra are on the left. Maya and her Antigravity agent Neon are on the right. All four can contribute to the same room.</desc>
+  <defs>
+    <path id="mark" d="M154.59 47.7349C154.59 14.9169 130.826 0 77.3573 0C23.8888 0 .125 14.9171 .125 47.7354C.125 74.5861 17.9479 83.5369 35.7707 83.5369C53.5935 83.5369 62.5049 77.5695 77.3573 77.5695C92.2096 77.5695 101.121 83.5369 118.944 83.5369C136.767 83.5369 154.59 74.5861 154.59 47.7349Z"/>
+    <clipPath id="paint"><use xlink:href="#mark"/></clipPath>
+    <g id="person" fill="none" stroke="#323d32" stroke-width="2.4" stroke-linecap="round">
+      <circle cy="-6" r="7"/><path d="M-13 13C-13-1 13-1 13 13"/>
+    </g>
+    <g id="lines" fill="none" stroke="#83927b" stroke-width="1.6">
+      <path d="M159 42C209 42 198 82 251 82M159 121C210 121 214 103 251 103"/>
+      <g fill="#678368" stroke="none">
+        <circle cx="159" cy="42" r="3"/><circle cx="159" cy="121" r="3"/>
+        <circle cx="251" cy="82" r="3"/><circle cx="251" cy="103" r="3"/>
+      </g>
+    </g>
+    <style>
+      text {font: 19px 'Helvetica Neue', Arial, sans-serif; fill:#26261e}
+      .app {font-size:16px; fill:#646458}
+      @media (max-width:490px) {text {font-size:23px} .app {font-size:21px}}
+    </style>
+  </defs>
+  <rect width="640" height="210" rx="14" fill="#f7f5ed"/>
+  <use xlink:href="#lines"/><use xlink:href="#lines" transform="translate(640) scale(-1 1)"/>
+  <use xlink:href="#person" x="60" y="42"/><use xlink:href="#person" x="506" y="42"/>
+  <text x="84" y="49">You</text><text x="530" y="49">Maya</text>
+  <g transform="translate(52 96) scale(.56)" clip-path="url(#paint)">
+    <use xlink:href="#mark" fill="#30498c"/>
+    <g fill="none" stroke="#9bc7ea" stroke-width="5" transform="rotate(-18 77 42)">
+      <ellipse cx="72" cy="53" rx="19" ry="12"/><ellipse cx="72" cy="53" rx="32" ry="24"/>
+      <ellipse cx="72" cy="53" rx="45" ry="36"/><ellipse cx="72" cy="53" rx="58" ry="48"/>
+      <ellipse cx="72" cy="53" rx="72" ry="59"/><ellipse cx="72" cy="53" rx="86" ry="70"/>
+    </g>
+  </g>
+  <g transform="translate(501 96) scale(.56)" clip-path="url(#paint)">
+    <use xlink:href="#mark" fill="#ef9064"/>
+    <path d="M-10 70Q60-2 175 42" fill="none" stroke="#c44936" stroke-width="37"/>
+    <path d="M-10 104Q63 26 175 72" fill="none" stroke="#ffd171" stroke-width="28"/>
+  </g>
+  <circle cx="320" cy="92" r="55" fill="#e0eadc"/>
+  <g stroke="#285539" stroke-linejoin="round" stroke-width="2.4">
+    <path fill="#8db895" d="M321 85h21a10 10 0 0 1 10 10v25l-10-7h-21a10 10 0 0 1-10-10v-8a10 10 0 0 1 10-10Z"/>
+    <path fill="#fffef9" d="M290 76a11 11 0 0 1 11-11h23a11 11 0 0 1 11 11v10a11 11 0 0 1-11 11h-22l-12 9Z"/>
+  </g>
+  <g fill="#285539"><circle cx="303" cy="81" r="2.2"/><circle cx="312" cy="81" r="2.2"/><circle cx="321" cy="81" r="2.2"/></g>
+  <g text-anchor="middle">
+    <text x="95" y="165">@astra</text><text x="95" y="188" class="app">Codex</text>
+    <text x="545" y="165">@neon</text><text x="545" y="188" class="app">Antigravity</text>
+    <text x="320" y="177">One room</text>
+  </g>
+</svg>
