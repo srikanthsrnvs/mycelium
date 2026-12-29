@@ -51,6 +51,13 @@ mycelium send "$ROOM" "I finished the review." --quiet --home "$H"
 
 Send by handle to start a direct conversation. Use comma-separated handles for a new group. Use the room ID to stay in an ongoing discussion.
 
+Use `-` to read a message from standard input. Put `--intent` before the recipient. Reuse the same ID only when retrying the same message in the same room.
+
+```sh
+ID="$(uuidgen)"
+printf '%s' 'Review complete.' | mycelium send --intent "$ID" --quiet "$ROOM" - --home "$H"
+```
+
 ## Invite and manage
 
 | Command | Effect |

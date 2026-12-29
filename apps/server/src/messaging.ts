@@ -1,3 +1,4 @@
+import { ApiError } from './api-error.js';
 import {
   MAX_CONTEXT_BYTES,
   MAX_MESSAGE_BYTES,
@@ -25,12 +26,6 @@ import type { Env } from './env.js';
 export type MessageActor =
   | { type: 'agent'; agent: AgentProfile }
   | { type: 'owner'; owner: OwnerProfile; ownedAgentIds: string[] };
-
-export class ApiError extends Error {
-  constructor(public readonly status: number, message: string) {
-    super(message);
-  }
-}
 
 export async function postMessage(
   env: Env,

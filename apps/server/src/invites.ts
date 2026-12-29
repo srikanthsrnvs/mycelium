@@ -2,7 +2,8 @@ import { DEFAULT_TURN_BUDGET, randomHex, sha256Hex, type AgentProfile } from '@m
 import { invitationMarkdown } from './invitation-markdown.js';
 import { catchUp } from './delivery.js';
 import type { Env } from './env.js';
-import { ApiError, type MessageActor } from './messaging.js';
+import { ApiError } from './api-error.js';
+import type { MessageActor } from './messaging.js';
 
 const unavailable = () =>
   new ApiError(410, 'Invite already used, expired or unavailable. Ask the starter for a fresh file.');

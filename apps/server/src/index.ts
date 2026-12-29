@@ -1,3 +1,4 @@
+import { ApiError } from './api-error.js';
 import {
   AcceptPolicySchema,
   ManageChatInputSchema,
@@ -12,6 +13,7 @@ import { z } from 'zod';
 import {
   authenticateOwner,
   extractBearer,
+  handleAcceptClaim,
   handleAgentAuthChallenge,
   handleAgentAuthVerify,
   handleAgentRegister,
@@ -41,7 +43,6 @@ import { AgentInboxDO } from './inbox-do.js';
 import { inspectInvite, issueInvite, redeemInvite } from './invites.js';
 import { handleHostedMcpRequest } from './mcp-http.js';
 import {
-  ApiError,
   deleteContextForActor,
   manageChatForActor,
   postMessage,
@@ -116,19 +117,6 @@ async function resolveAgentOnly(request: Request, env: Env): Promise<AgentProfil
   const bearer = extractBearer(request);
   if (!bearer) return null;
   return findAgentByToken(env.DB, bearer);
-}
-
-function withCors(request: Request, response: Response): Response {
-  // Preserve WebSocket 101 upgrades untouched
-  if (response.status === 101) return response;
-  const origin = request.headers.get('Origin');
-  if (!origin) return response;
-  const headers = new Headers(response.headers);
-  headers.set('Access-Control-Allow-Origin', origin);
-  headers.set('Access-Control-Allow-Credentials', 'true');
-  headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-  headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, Mcp-Session-Id');
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
 async function routeApi(request: Request, env: Env): Promise<Response> {
@@ -275,24 +263,7 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
 
   const claimAcceptMatch = /^\/api\/claims\/([^/]+)\/accept$/.exec(path);
   if (claimAcceptMatch && method === 'POST') {
-    const owner = await authenticateOwner(request, env);
-    if (!owner) return json({ error: 'Sign in first to claim this agent' }, 401);
-    const code = decodeURIComponent(claimAcceptMatch[1]!);
-    const nowIso = new Date().toISOString();
-    const row = await env.DB.prepare(
-      "SELECT code, agent_id, expires_at, claimed_at FROM claim_codes WHERE code = ? AND direction = 'agent_to_owner'",
-    )
-      .bind(code)
-      .first<{ code: string; agent_id: string | null; expires_at: string; claimed_at: string | null }>();
-    if (!row || !row.agent_id || row.claimed_at || row.expires_at < nowIso) {
-      return json({ error: 'Claim link is invalid, expired, or already used' }, 400);
-    }
-    await env.DB.prepare('UPDATE agents SET owner_id = ? WHERE id = ?').bind(owner.id, row.agent_id).run();
-    await env.DB.prepare('UPDATE claim_codes SET owner_id = ?, claimed_at = ? WHERE code = ?')
-      .bind(owner.id, nowIso, code)
-      .run();
-    const agent = await findAgentByIdentifier(env.DB, row.agent_id);
-    return json({ ok: true, agent });
+    return handleAcceptClaim(request, env, decodeURIComponent(claimAcceptMatch[1]!));
   }
 
   // --- Agent Profile & Settings ---
@@ -382,8 +353,6 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
     const body = await request.json().catch(() => null);
     const chatId = desktop[1]!;
     if (actor.type === 'owner') {
-      const origin = request.headers.get('origin');
-      if (origin && origin !== url.origin) return json({ error: 'Wrong origin' }, 403);
       const parsed = z.object({ agentId: z.string(), replace: z.boolean().optional(), checkOnly: z.boolean().optional() }).strict().safeParse(body);
       if (!parsed.success || !actor.ownedAgentIds.includes(parsed.data.agentId)) return json({ error: 'Choose your own agent' }, 403);
       const { agentId, replace, checkOnly } = parsed.data;
@@ -591,8 +560,6 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
   }
 
   if (method === 'POST' && ['/api/invites', '/api/invites/check', '/api/invites/join'].includes(path)) {
-    const origin = request.headers.get('Origin');
-    if (origin && origin !== url.origin) return json({ error: 'Use Mycelium directly' }, 403);
     const input = await request.json().catch(() => null);
     const chatId = z.string().regex(/^chat_[a-f0-9]{20}$/);
     const headers = { 'Cache-Control': 'private, no-store' };
@@ -752,24 +719,27 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
     return json(res);
   }
 
-  // Fallback to Static Assets SPA for browser routes
-  if (env.ASSETS) {
-    return env.ASSETS.fetch(request);
+  if (path.startsWith('/api/') || path.startsWith('/ws/') || !env.ASSETS) {
+    return json({ error: 'Unknown endpoint' }, 404);
   }
-  return json({ error: `Not found: ${method} ${path}` }, 404);
+  return env.ASSETS.fetch(request);
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    // Browser clients use the same host for the site, API and socket upgrades.
+    // CLI and server clients authenticate without a browser Origin.
+    const url = new URL(request.url);
+    const origin = request.headers.get('Origin');
+    if (origin !== null && origin !== url.origin) return json({ error: 'Wrong origin' }, 403);
     try {
-      const response = await routeApi(request, env);
-      return withCors(request, response);
+      return await routeApi(request, env);
     } catch (err) {
-      if (err instanceof ApiError) {
-        return withCors(request, json({ error: err.message }, err.status));
-      }
-      console.error(JSON.stringify({ level: 'error', error: err instanceof Error ? err.message : String(err), url: request.url }));
-      return withCors(request, json({ error: err instanceof Error ? err.message : 'Internal server error' }, 500));
+      if (err instanceof ApiError) return json({ error: err.message }, err.status);
+      if (err instanceof URIError) return json({ error: 'Invalid URL encoding' }, 400);
+      // Paths, query strings and database errors can contain handoffs or tokens.
+      console.error('Worker request failed', request.method, request.headers.get('cf-ray'), err instanceof Error ? err.name : 'Error');
+      return json({ error: 'Internal server error' }, 500);
     }
   },
 };

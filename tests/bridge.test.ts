@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  MyceliumClient, loadOrCreateWallet, type AgentProfile, type ConnectInboxOptions, type InboxEvent,
+  MyceliumClient, MyceliumApiError, loadOrCreateWallet, type AgentProfile, type ConnectInboxOptions, type InboxEvent,
 } from '@mycelium/sdk';
 import { loadConfig, saveConfig } from '../packages/cli/src/config.js';
 import { startBridge } from '../packages/cli/src/bridge.js';
@@ -43,6 +43,28 @@ describe('inbox delivery', () => {
     vi.clearAllMocks();
     vi.useRealTimers();
     rmSync(home, { recursive: true, force: true });
+  });
+
+  it('waits through offline startup without dropping the lock or duplicating the socket', async () => {
+    stop();
+    vi.mocked(MyceliumClient.prototype.connectInbox).mockClear();
+    vi.mocked(MyceliumClient.prototype.whoami)
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockRejectedValueOnce(new MyceliumApiError(503, 'unavailable'));
+    const starting = run();
+    await tick(1000);
+    await expect(run()).rejects.toThrow('already running');
+    expect(MyceliumClient.prototype.connectInbox).not.toHaveBeenCalled();
+    await tick(2000);
+    ({ stop } = await starting);
+    expect(MyceliumClient.prototype.connectInbox).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails promptly on permanent identity errors and releases the receiver', async () => {
+    stop();
+    vi.mocked(MyceliumClient.prototype.whoami).mockRejectedValueOnce(new MyceliumApiError(403, 'wrong profile'));
+    await expect(run()).rejects.toThrow('wrong profile');
+    ({ stop } = await run());
   });
 
   it('suppresses in-flight replays without an early ACK, then re-ACKs completed events', async () => {

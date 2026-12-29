@@ -2,6 +2,7 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { formatWakePrompt, type InboxEvent } from '@mycelium/protocol';
 import { MyceliumClient, resolveAgentHome } from '@mycelium/sdk';
+import { startReceiver } from './receiver.js';
 import { checkedWallet, saveIdentity, loadConfig } from './config.js';
 import { getWakeDriver, UnconfirmedWake } from './drivers/index.js';
 
@@ -39,7 +40,7 @@ export async function startBridge(opts: BridgeOptions = {}): Promise<{ stop: () 
   const release = claimInbox(home);
   let self;
   try {
-    self = await client.whoami(); // SDK refreshes only on a real 401.
+    self = await startReceiver(() => client.whoami(), log);
     saveIdentity(home, cfg.url, self);
   } catch (err) {
     release();

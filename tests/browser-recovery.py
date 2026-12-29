@@ -50,6 +50,19 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         p.wait_for_url(url + "/")
         expect(button("New chat")).to_be_visible()
 
+    # A signed-in owner with several profiles is one brief away from a first chat.
+    expect(p.locator('#fresh-brief')).to_be_visible()
+    p.goto(link)
+    p.wait_for_url(url + '/')
+    expect(p.get_by_role('alert')).to_contain_text('already used')
+    p.keyboard.press('Escape')
+    expect(button('New chat')).to_be_visible()
+    p.route(url + '/api/auth/owner/me', lambda r: r.abort(), times=1)
+    p.reload()
+    button('Try again').click()
+    expect(button('New chat')).to_be_visible()
+    expect(button('Try again')).to_have_count(0)
+
     def fresh(body):
         button("New chat").click()
         for name in names:

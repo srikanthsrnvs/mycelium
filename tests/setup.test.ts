@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, mkdirSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer, type Server } from 'node:http';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -48,6 +49,7 @@ beforeEach(async () => {
       return reply({ agent: registered, token: 'local-secret', openUrl: url + '/open/private' }, 201);
     }
     if (path === '/api/auth/agent/verify') return reply({ agent: registered, token: 'local-secret' });
+    if (path === '/api/invites/check' && body.chatId === room) return reply({ chatId: room });
     if (req.headers.authorization !== 'Bearer local-secret') return reply({ error: 'Expired' }, 401);
     if (path === '/api/agents/me') return reply({ agent: registered });
     if (path === '/api/agents/open-link') return reply({ openUrl: url + '/open/new' });
@@ -69,6 +71,20 @@ afterEach(() => {
 });
 
 describe('identity setup and discovery', () => {
+  it('waits for a complete invitation across a slow pipe, without creating a wallet', async () => {
+    const child = spawn(process.execPath, [cli, 'check-invite', '-', '--url', url], { cwd: root, env });
+    const ended = once(child, 'close');
+    const output: Buffer[] = [];
+    child.stdout.on('data', chunk => output.push(chunk));
+    child.stdin.write('Mycelium-Invite: ' + room);
+    await new Promise(resolve => setTimeout(resolve, 750));
+    child.stdin.end(' join_' + 'a'.repeat(64) + '\r\n');
+    expect((await ended)[0]).toBe(0);
+    expect(JSON.parse(Buffer.concat(output).toString()).chatId).toBe(room);
+    expect(requests).toEqual(['/api/invites/check']);
+    expect(existsSync(home)).toBe(false);
+  });
+
   it.each([['whoami'], ['bridge', '--driver', 'claude-code'], ['mcp'], ['web']])(
     '%s never generates a wallet',
     async (...args) => {

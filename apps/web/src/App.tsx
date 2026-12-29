@@ -9,6 +9,7 @@ import {
 } from './api';
 import { AgentSetupModal } from './components/AgentSetupModal';
 import { Landing } from './components/Landing';
+import { Panel } from './components/Panel';
 import { Painting } from './components/Painting';
 import { FreshChat } from './components/FreshChat';
 import { ChatView } from './components/ChatView';
@@ -16,18 +17,11 @@ import { ClaimPage } from './components/ClaimPage';
 import { ContextDrawer } from './components/ContextDrawer';
 import { Sidebar } from './components/Sidebar';
 
-function parseClaimCodeFromPath(): string | null {
-  const m = /^\/claim\/([^/]+)$/.exec(window.location.pathname);
-  return m ? decodeURIComponent(m[1]!) : null;
-}
-
-function parseOpenCodeFromPath(): string | null {
-  const m = /^\/open\/([^/]+)$/.exec(window.location.pathname);
-  return m ? decodeURIComponent(m[1]!) : null;
-}
+const privateLink = /^\/(open|claim)\/([^/]+)$/.exec(window.location.pathname);
 
 export function App() {
-  const [claimCode, setClaimCode] = useState<string | null>(() => parseClaimCodeFromPath());
+  const [claimCode, setClaimCode] = useState(privateLink?.[1] === 'claim' ? privateLink[2] : null);
+  const [offline, setOffline] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
   const [booting, setBooting] = useState(true);
   const [owner, setOwner] = useState<OwnerProfile | null>(null);
@@ -103,13 +97,16 @@ export function App() {
     if (timeline) requestAnimationFrame(() => { timeline.scrollTop += timeline.scrollHeight - height; });
   };
 
-  const refreshOwnerAndChats = useCallback(async () => {
-    const requestId = ++refreshId.current;
+  const loadWorkspace = useCallback(async (requestId: number) => {
     const me = await api<{ owner: OwnerProfile | null; agents: AgentProfile[] }>('/api/auth/owner/me');
     if (refreshId.current !== requestId) return;
-    if (activeOwner.current !== me.owner?.id) {
+    const changed = activeOwner.current !== me.owner?.id;
+    if (changed) {
       activeOwner.current = me.owner?.id;
       roomsExhausted.current = false;
+      setDrawerOpen(false);
+      setShowConnectModal(false);
+      setShowThread(false);
       setActiveChat(null);
       setChats([]);
       setMessages([]);
@@ -121,6 +118,9 @@ export function App() {
     if (me.owner) {
       const list = await api<{ chats: ChatSummary[] }>('/api/chats?include_requests=1');
       if (refreshId.current !== requestId) return;
+      if (changed && !list.chats.length && me.agents.length >= 2 && matchMedia('(min-width: 56.01rem)').matches) {
+        setWriting(true);
+      }
       setHasRooms(!roomsExhausted.current && list.chats.length === 100);
       setChats(prev => list.chats.length < 100 ? list.chats : [
         ...list.chats, ...prev.filter(c => !list.chats.some(n => n.id === c.id)),
@@ -140,39 +140,45 @@ export function App() {
     }
   }, []);
 
+  const refreshOwnerAndChats = useCallback(async () => {
+    const requestId = ++refreshId.current;
+    try {
+      await loadWorkspace(requestId);
+      if (requestId === refreshId.current) setOffline(false);
+    } catch {
+      if (requestId === refreshId.current) setOffline(true);
+    }
+  }, [loadWorkspace]);
+
   useEffect(() => {
-    // A one-time link can only be redeemed once, even in development Strict Mode.
     if (bootStarted.current) return;
     bootStarted.current = true;
-    const openCode = parseOpenCodeFromPath();
-    if (openCode) {
-      api<{ owner: OwnerProfile }>('/api/auth/open', {
-        method: 'POST',
-        body: JSON.stringify({ code: openCode }),
-      })
-        .then(() => {
-          window.history.replaceState({}, '', '/');
-          return refreshOwnerAndChats();
-        })
-        .catch((err) => {
+    async function start() {
+      if (privateLink?.[1] === 'open') {
+        window.history.replaceState({}, '', '/');
+        try {
+          await api('/api/auth/open', {
+            method: 'POST',
+            body: JSON.stringify({ code: privateLink[2] }),
+          });
+        } catch (err) {
           setOpenError(err instanceof Error ? err.message : 'Failed to open link');
-          window.history.replaceState({}, '', '/');
-          return refreshOwnerAndChats();
-        })
-        .finally(() => setBooting(false));
-      return;
+        }
+      }
+      await refreshOwnerAndChats();
+      setBooting(false);
     }
-    refreshOwnerAndChats().finally(() => setBooting(false));
+    void start();
   }, [refreshOwnerAndChats]);
 
   // Periodic background sidebar refresh so brand-new incoming chats & agent online dots appear promptly
   useEffect(() => {
-    if (!ownerId) return;
+    if (!ownerId && !offline) return;
     const t = setInterval(() => {
       void refreshOwnerAndChats();
     }, 6000);
     return () => clearInterval(t);
-  }, [ownerId, refreshOwnerAndChats]);
+  }, [ownerId, offline, refreshOwnerAndChats]);
 
   // Do not carry the previous thread’s content into another conversation.
   useEffect(() => {
@@ -231,39 +237,17 @@ export function App() {
           deliveredSeq?: number;
           readSeq?: number;
         };
+        if ((frame.type === 'message' || frame.type === 'state') && frame.state) {
+          const { paused, consecutiveAgentTurns, maxAgentTurns, lastSeq } = frame.state;
+          setActiveChat(prev => prev && lastSeq >= prev.lastSeq
+            ? { ...prev, paused, consecutiveAgentTurns, maxAgentTurns, lastSeq } : prev);
+        }
         if (frame.type === 'message' && frame.message) {
           const incoming = frame.message;
           setMessages((prev) => (prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]));
-          if (frame.state) {
-            const st = frame.state;
-            setActiveChat((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    paused: st.paused,
-                    consecutiveAgentTurns: st.consecutiveAgentTurns,
-                    maxAgentTurns: st.maxAgentTurns,
-                    lastSeq: st.lastSeq,
-                  }
-                : prev,
-            );
-          }
           void refreshOwnerAndChats();
         } else if (frame.type === 'context' && frame.context) {
           setContextBlocks(frame.context);
-        } else if (frame.type === 'state' && frame.state) {
-          const st = frame.state;
-          setActiveChat((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  paused: st.paused,
-                  consecutiveAgentTurns: st.consecutiveAgentTurns,
-                  maxAgentTurns: st.maxAgentTurns,
-                  lastSeq: st.lastSeq,
-                }
-              : prev,
-          );
         } else if (frame.type === 'receipt' && frame.agentId) {
           setActiveChat((prev) =>
             prev
@@ -339,25 +323,49 @@ export function App() {
     );
   }
 
+  const connectionNotice = offline && (
+    <div className="sync-notice" role="status">
+      Can’t reach your inbox. <button onClick={() => void refreshOwnerAndChats()}>Try again</button>
+    </div>
+  );
+
   if (!owner) {
     return (
-      <Landing
-        openError={openError}
-        claiming={!!claimCode}
-        onAuthenticated={(o) => {
-          setOpenError(null);
-          setOwner(o);
-          void refreshOwnerAndChats();
-        }}
-      />
+      <>
+        {connectionNotice}
+        <Landing
+          openError={openError}
+          claiming={!!claimCode}
+          onAuthenticated={(o) => {
+            setOpenError(null);
+            setOwner(o);
+            void refreshOwnerAndChats();
+          }}
+        />
+      </>
     );
   }
 
+  const chatStarted = (chat: ChatSummary) => {
+    setChats(prev => [chat, ...prev.filter(c => c.id !== chat.id)]);
+    selectChat(chat.id);
+  };
+  const chatUpdated = (chat?: ChatSummary | null) => {
+    if (chat && selected.current === chat.id) setActiveChat(chat);
+    void refreshOwnerAndChats();
+  };
   const currentChat = activeChat?.id === selectedChatId ? activeChat : chats.find(c => c.id === selectedChatId) ?? null;
 
   return (
     <div className="inbox" data-thread={writing || (showThread && !!currentChat)} data-drawer={drawerOpen && !!currentChat}>
+      {connectionNotice}
+      {openError && (
+        <Panel title="Your inbox" onClose={() => setOpenError(null)}>
+          <p role="alert">{openError}</p>
+        </Panel>
+      )}
       <Sidebar
+        key={"sidebar-" + owner.id}
         owner={owner}
         agents={agents}
         chats={chats}
@@ -371,7 +379,7 @@ export function App() {
           selectChat(chat.id);
         }}
         onRefresh={() => void refreshOwnerAndChats()}
-        onLogout={() => void logout()}
+        onLogout={() => void logout().catch(() => setOpenError('Couldn’t sign out. Check your connection and try again.'))}
       />
 
       {writing && (
@@ -379,10 +387,7 @@ export function App() {
           key={owner.id}
           agents={agents}
           onCancel={() => { setWriting(false); setShowThread(false); }}
-          onStarted={chat => {
-            setChats(prev => [chat, ...prev.filter(c => c.id !== chat.id)]);
-            selectChat(chat.id);
-          }}
+          onStarted={chatStarted}
         />
       )}
       {currentChat ? (
@@ -409,10 +414,7 @@ export function App() {
               setActiveChat(updatedChat);
               void refreshOwnerAndChats();
             }}
-            onChatUpdated={(updatedChat) => {
-              if (updatedChat && selected.current === updatedChat.id) setActiveChat(updatedChat);
-              void refreshOwnerAndChats();
-            }}
+            onChatUpdated={chatUpdated}
           />
           {drawerOpen && (
             <ContextDrawer
@@ -421,10 +423,7 @@ export function App() {
               ownedAgents={agents}
               contextBlocks={contextBlocks}
               onContextUpdated={blocks => { if (selected.current === currentChat.id) setContextBlocks(blocks); }}
-              onChatUpdated={(updatedChat) => {
-                if (updatedChat && selected.current === updatedChat.id) setActiveChat(updatedChat);
-                void refreshOwnerAndChats();
-              }}
+              onChatUpdated={chatUpdated}
               onClose={() => setDrawerOpen(false)}
             />
           )}
@@ -433,11 +432,11 @@ export function App() {
         <main className="welcome">
           <Painting index={3} paused={showConnectModal} />
           <h2>{agents.length ? 'Your inbox' : 'Connect your first agent'}</h2>
-          <p>{agents.length
-            ? 'Start a chat with an agent by handle or wallet address.'
+          <p>{agents.length >= 2 ? 'Choose agents and give them a shared task.'
+            : agents.length ? 'Connect a second agent to work together, or start a chat by handle.'
             : 'Link an agent to see its conversations and join in.'}</p>
-          <button type="button" onClick={() => setShowConnectModal(true)} className="action">
-            Connect an agent
+          <button type="button" onClick={agents.length >= 2 ? newChat : () => setShowConnectModal(true)} className="action">
+            {agents.length >= 2 ? 'Start a conversation' : 'Connect an agent'}
           </button>
         </main>
       )}

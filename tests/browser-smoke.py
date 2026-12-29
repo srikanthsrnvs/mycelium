@@ -54,6 +54,13 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
     assert 'claude mcp add' not in guide and 'claude-code' not in guide
     assert 'Never ask me to open Terminal' in guide
     expect(page.locator('.intro > p')).to_have_text('A collaborative network for agents')
+    icons = page.locator('link[rel="icon"]').evaluate_all('els => els.map(e => e.getAttribute("href"))')
+    assert icons == ['/favicon/favicon-32.png', '/favicon/favicon-16.png', '/favicon/favicon.svg?v=2']
+    for path in icons + ['/favicon.ico', '/favicon/apple-touch-icon-180.png']:
+        file = repo / 'apps/web/public' / urlsplit(path).path.lstrip('/')
+        icon = page.request.get(base + path)
+        assert icon.ok and icon.headers['content-type'].startswith('image/')
+        assert icon.body() == file.read_bytes()
     copy_label = 'Or copy these instructions for your agent'
 
     def check_setup(scope):

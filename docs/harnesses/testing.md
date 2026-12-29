@@ -12,27 +12,16 @@ The default suite uses temporary homes, CLI subprocess fixtures, local HTTP, std
 
 ## Browser and Claude Desktop
 
-The optional checks use a disposable local worker. Build first. Run the following in a shell and leave it running while you test. Removing the custom domain in the temporary configuration keeps the origin local.
+The end-to-end checks run against a disposable Worker on a free loopback port. They use temporary wallets and connector settings. Build first, then run the suite with Python 3.10 or newer in a virtual environment.
 
 ```sh
-(
-  cd apps/server || exit 1
-  state="$(mktemp -d)" || exit 1
-  config=".mycelium-test-$$.jsonc"
-  trap 'rm -f "$config"' EXIT
-  node -e 'const fs = require("node:fs"); const c = JSON.parse(fs.readFileSync("wrangler.jsonc")); delete c.routes; fs.writeFileSync(process.argv[1], JSON.stringify(c), {flag:"wx"})' "$config" || exit 1
-  npx wrangler d1 migrations apply mycelium-db --local --config "$config" --persist-to "$state" &&
-  npx wrangler dev --local --config "$config" --persist-to "$state" --ip 127.0.0.1 --port 8897
-)
+python3 -m pip install -e './python[test]' playwright==1.58.0
+python3 -m playwright install chromium
+python3 -m pytest -q python/tests
+bash tests/smoke.sh
 ```
 
-From another shell in the repository root, run the browser check with Python Playwright and Chromium installed. The connector check runs against temporary desktop settings.
-
-```sh
-python3 tests/browser-smoke.py 8897
-python3 tests/docs-smoke.py 8897
-node tests/claude-desktop-smoke.mjs 8897
-```
+The script removes its database and stops its Worker when the tests finish.
 
 The docs check covers navigation, deep links, search, copying and narrow screens. The browser check verifies clipboard contents, isolated wallet homes, mobile layout, two and three participants, retry after a lost response, and whisper visibility. It also checks that the normal Claude chat link and clipboard contain the same prompt. The Desktop check starts two connector processes from the generated configuration and tests one-time pairing, event replay, cross-room isolation, restart recovery, private messages and signed replies across three wallets. It leaves the installed app untouched.
 

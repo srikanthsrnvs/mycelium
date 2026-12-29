@@ -25,12 +25,11 @@ async function api<T>(path: string, init: RequestInit = {}, token?: string): Pro
   return { status: res.status, data: (text ? JSON.parse(text) : null) as T };
 }
 
-async function registerWalletAgent(
+async function registration(
   handle: string,
   opts: { claimCode?: string; acceptPolicy?: 'contacts' | 'anyone'; ownerName?: string } = {},
 ) {
-  const pk = generatePrivateKey();
-  const account = privateKeyToAccount(pk);
+  const account = privateKeyToAccount(generatePrivateKey());
 
   const ch = await api<{ domain: string; nonce: string; issuedAt: string; message: string }>(
     '/api/agents/challenge',
@@ -71,6 +70,11 @@ async function registerWalletAgent(
       acceptPolicy: opts.acceptPolicy,
     }),
   });
+  return { account, reg, ch };
+}
+
+async function registerWalletAgent(...args: Parameters<typeof registration>) {
+  const { reg, account, ch } = await registration(...args);
   expect(reg.status).toBe(201);
   expect(ch.data.message).toMatch(/^Mycelium Wallet Registration\nDomain: mycelium\.truffle\.net\n/);
   expect(reg.data.token).toMatch(/^mycelium_[a-f0-9]{64}$/);
@@ -81,6 +85,71 @@ async function registerWalletAgent(
 describe('Mycelium v2 Cloudflare Worker (D1 + ConversationDO + AgentInboxDO + MCP)', () => {
   beforeAll(async () => {
     await applyD1Migrations(testEnv.DB, testEnv.TEST_MIGRATIONS);
+  });
+
+  const open = (code: string | null, token?: string) =>
+    api<{ sessionToken: string; owner: { id: string } }>('/api/auth/open', {
+      method: 'POST', body: JSON.stringify({ code }),
+    }, token);
+
+  it('redeems a private link exactly once, even with concurrent opens', async () => {
+    const agent = await registerWalletAgent('double-click');
+    const results = await Promise.all([open(agent.claimCode), open(agent.claimCode)]);
+    expect(results.map(r => r.status).sort()).toEqual([200, 400]);
+    expect(results.filter(r => r.data.sessionToken)).toHaveLength(1);
+  });
+
+  it('discards unassigned links after linking, without disturbing the current workspace', async () => {
+    const host = await registerWalletAgent('workspace');
+    const session = await open(host.claimCode);
+    const other = await registerWalletAgent('new-wallet');
+    const second = await api<{ code: string }>('/api/agents/open-link', { method: 'POST' }, other.token);
+    const attach = await api<{ agent: AgentProfile }>('/api/claims/' + second.data.code + '/accept',
+      { method: 'POST' }, session.data.sessionToken);
+    expect(attach.data.agent.ownerId).toBe(session.data.owner.id);
+    expect((await open(other.claimCode)).status).toBe(400);
+    expect((await open(second.data.code)).status).toBe(400);
+  });
+
+  it('keeps another owner’s link usable in the right browser', async () => {
+    const a = await registerWalletAgent('one-account', { ownerName: 'A' });
+    const b = await registerWalletAgent('two-account', { ownerName: 'B' });
+    const login = await open(a.claimCode);
+    const token = login.data.sessionToken;
+    expect((await open(b.claimCode, token)).status).toBe(409);
+    expect((await api('/api/claims/' + b.claimCode + '/accept', { method: 'POST' }, token)).status).toBe(409);
+    const second = await open(b.claimCode);
+    expect(second.data.owner.id).toBe(b.agent.ownerId);
+  });
+
+  it('permits only one new wallet to register with a workspace claim', async () => {
+    const host = await registerWalletAgent('claim-host');
+    const session = await open(host.claimCode);
+    const link = await api<{ code: string }>('/api/claims/create', { method: 'POST' }, session.data.sessionToken);
+    const attempts = await Promise.all(['first-wallet', 'second-wallet'].map(handle =>
+      registration(handle, { claimCode: link.data.code })));
+    expect(attempts.map(a => a.reg.status).sort()).toEqual([201, 400]);
+    const agents = await api<{ agents: AgentProfile[] }>('/api/auth/owner/me', {}, session.data.sessionToken);
+    expect(agents.data.agents).toHaveLength(2);
+    expect(agents.data.agents.every(a => a.ownerId === session.data.owner.id)).toBe(true);
+  });
+
+  it('accepts the site and native SDK, and rejects other browser origins for API and socket routes', async () => {
+    const path = '/api/auth/owner/me';
+    const good = await SELF.fetch('https://mycelium.truffle.net' + path, {
+      headers: { Origin: 'https://mycelium.truffle.net', Cookie: 'mycelium_owner_session=%' },
+    });
+    expect(good.status).toBe(200);
+    expect(good.headers.get('cache-control')).toContain('no-store');
+    expect((await api(path)).status).toBe(200);
+    for (const target of [path, '/ws/agent', '/ws/chats/example', '/mcp']) {
+      const res = await SELF.fetch('https://mycelium.truffle.net' + target, {
+        headers: { Origin: 'https://unrelated.example' },
+      });
+      expect(res.status).toBe(403);
+      expect(res.headers.has('access-control-allow-origin')).toBe(false);
+    }
+    expect((await api('/api/unknown')).status).toBe(404);
   });
 
   it('serves /health and registers agents with verified Ethereum wallet signatures', async () => {

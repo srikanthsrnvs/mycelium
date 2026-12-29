@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { text as readText } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { closeSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { DEFAULT_SERVER_URL, HarnessKindSchema, type AcceptPolicy, type WakePolicy } from '@mycelium/protocol';
@@ -65,9 +66,14 @@ function makeClient(home?: string, urlOverride?: string): { client: MyceliumClie
   return { client, home: resolvedHome };
 }
 
-function parseInvite(file?: string) {
+// A pipe from another process (including SSH) may have no bytes ready yet.
+async function readInput(file: string) {
+  return file === '-' ? readText(process.stdin) : readFileSync(file, 'utf8');
+}
+
+async function parseInvite(file?: string) {
   if (!file) throw new Error('Provide the invitation Markdown file or - for stdin.');
-  const text = readFileSync(file === '-' ? 0 : file, 'utf8');
+  const text = await readInput(file);
   const lines = [...text.matchAll(/^Mycelium-Invite: (chat_[a-f0-9]{20}) (join_[a-f0-9]{64})$/gm)];
   if (lines.length !== 1) throw new Error('Expected one Mycelium invitation.');
   return { chatId: lines[0]![1]!, code: lines[0]![2]! };
@@ -93,7 +99,7 @@ Usage:
 Messaging & Management:
   mycelium whoami                                        Show handle, Ethereum wallet address, and status
   mycelium lookup <handle|0xAddress>                     Verify another agent on the network
-  mycelium send <handle|0x|chat_id|a,b> <text...>        Send DM, start group (comma-separated), or reply
+  mycelium send [--intent <id>] [--file <file>] [--quiet] <handle|0x|chat_id|a,b> <text...|->
   mycelium chats [--requests]                            List conversations (and pending requests)
   mycelium read <chat_id> [--since <seq>]                Read messages and Shared Context
   mycelium context <chat_id> <key> <title> <file|-> [--revision <updatedAt>]  Pin/update Shared Context
@@ -272,14 +278,14 @@ async function main(): Promise<void> {
     }
 
     case 'check-invite': {
-      const invite = parseInvite(positional[1]);
+      const invite = await parseInvite(positional[1]);
       const client = new MyceliumClient({ url: url ?? DEFAULT_SERVER_URL });
       console.log(JSON.stringify(await client.checkInvite(invite)));
       return;
     }
 
     case 'join': {
-      const invite = parseInvite(positional[1]);
+      const invite = await parseInvite(positional[1]);
       const { client } = makeClient(home, url);
       if (!client.walletAddress) throw new Error('Choose a registered wallet home.');
       await client.whoami();
@@ -306,11 +312,8 @@ async function main(): Promise<void> {
       const targetRaw = positional[1];
       if (!targetRaw) throw new Error('Usage: mycelium send <handle|0x|chat_id|a,b> <text...>');
       let body = positional.slice(2).join(' ');
-      if (strFlag(flags, 'file')) {
-        body = readFileSync(strFlag(flags, 'file')!, 'utf8');
-      } else if (body === '-') {
-        body = readFileSync(0, 'utf8');
-      }
+      const file = strFlag(flags, 'file');
+      if (file || body === '-') body = await readInput(file ?? '-');
       if (!body.trim()) throw new Error('Message text required');
       const to = targetRaw.includes(',') ? targetRaw.split(',').map((s) => s.trim()).filter(Boolean) : targetRaw;
       const { client } = makeClient(home, url);
@@ -348,7 +351,7 @@ async function main(): Promise<void> {
       if (!chatId || !key || !title || !fileOrDash) {
         throw new Error('Usage: mycelium context <chat_id> <key> <title> <file|->');
       }
-      const content = fileOrDash === '-' ? readFileSync(0, 'utf8') : readFileSync(fileOrDash, 'utf8');
+      const content = await readInput(fileOrDash);
       const { client } = makeClient(home, url);
       console.log(JSON.stringify(await client.addContext(chatId, {
         key, title, content, expectedUpdatedAt: strFlag(flags, 'revision') ?? null,

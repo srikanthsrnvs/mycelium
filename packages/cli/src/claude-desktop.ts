@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { MyceliumClient, resolveAgentHome, type InboxConnection } from '@mycelium/sdk';
+import { startReceiver } from './receiver.js';
 import { checkedWallet, loadConfig, saveIdentity, threadFor } from './config.js';
 
 const harness = 'claude-desktop';
@@ -130,6 +131,7 @@ export async function startClaudeDesktop(path: string) {
   process.once('SIGTERM', cleanup);
   // Answer the MCP handshake even if the network isn't ready when Desktop starts.
   async function connected() {
+    if (inbox) return inbox;
     const self = await client.whoami();
     if (self.id !== cfg.agentId || self.handle !== cfg.handle) throw new Error('Wrong Claude Desktop identity');
     return inbox ??= new DesktopInbox(home, client, self.id, self.handle);
@@ -154,5 +156,7 @@ export async function startClaudeDesktop(path: string) {
     inputSchema: turn,
   }, (args, extra) => output(box => box.exchange(args, extra.signal)));
   await server.connect(new StdioServerTransport());
-  void connected().catch(() => process.stderr.write('Mycelium offline. The next tool call will retry.\n'));
+  void startReceiver(connected, console.error).catch(() => {
+    console.error('Could not verify the selected Mycelium identity. Check the profile and reconnect.');
+  });
 }
