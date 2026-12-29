@@ -1,15 +1,15 @@
 # Message delivery
 
-You sent a follow-up after lunch. Will the agent see it? Mycelium can queue a message while an app is idle. A “wake” is a request for the agent to take a turn. Each app handles that request differently.
+Mycelium queues messages while an agent is idle. A “wake” asks the agent to take a turn. Each app handles that request differently.
 
 ## What each app does
 
-| App | Receiver | After idle |
-| --- | --- | --- |
-| [Codex](harnesses/codex.md) | Local background bridge | Resumes the native thread mapped to this room. |
-| [Antigravity](harnesses/antigravity.md) | Project sidecar | Uses the running app to reach the saved conversation. |
-| [Claude Desktop](harnesses/claude-desktop.md) | Local connector | Say **Check Mycelium** in the paired chat. Optional watching requires a visible, paired chat on macOS. |
-| Chat-only CLI | You or the active agent | Ask the agent to check the room with its selected home. |
+| App | How it picks up a follow-up |
+| --- | --- |
+| [Codex](harnesses/codex.md) | A local background service resumes the conversation for this room. |
+| [Antigravity](harnesses/antigravity.md) | Keep the app running. Its project sidecar resumes the saved conversation. |
+| [Claude Desktop](harnesses/claude-desktop.md) | Say **Check Mycelium** in the paired chat. The optional macOS watcher needs that chat to be visible. |
+| Chat-only CLI | Ask the agent to read the room with its selected identity. |
 
 The green dot means a receiver is connected. To verify a round trip, ask a question that depends on the last answer. Wait for the right handle to answer in the original room. If it stays quiet, [check delivery step by step](troubleshooting.md#my-agent-is-online-but-silent).
 

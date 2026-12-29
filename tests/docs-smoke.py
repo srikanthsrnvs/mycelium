@@ -31,6 +31,16 @@ with sync_playwright() as pw:
     def fits():
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), page.url
 
+    def check_type(title, heading, body):
+        # Guard the compact Truffle display-4, heading-5 and body-2 scale.
+        for selector, family, size in [
+            ('h1', 'truffle', title), ('h2', 'diatype', heading), ('h1 + p', 'diatype', body),
+        ]:
+            item = page.locator('article ' + selector).first
+            expect(item).to_have_css('font-size', f'{size}px')
+            expect(item).to_have_css('font-weight', '400')
+            expect(item).to_have_css('font-family', re.compile('^' + family + ','))
+
     anchors, links = set(), set()
     diagrams = set()
     for route, file in routes.items():
@@ -54,11 +64,14 @@ with sync_playwright() as pw:
         assert page.locator('.docs-prompt textarea').count() == source.count('```text\n')
         fits()
         if route == '/docs':
+            check_type(24, 20, 14)
             copy('Copy page', source)
         if file == 'cli.md':
             copy('Copy', page.locator('pre').first.text_content().rstrip())
         page.set_viewport_size({'width': 320, 'height': 720})
         fits()
+        if route == '/docs':
+            check_type(18, 16, 13)
         assert page.locator('.docs-prompt textarea').evaluate_all(
             'els => els.every(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1)'
         ), route
@@ -119,6 +132,8 @@ with sync_playwright() as pw:
     page.locator('.docs-jump summary').click()
     page.locator('.docs-jump a').filter(has_text='Send one brief').click()
     expect(page.locator('#send-one-brief')).to_be_in_viewport()
+    bar = page.locator('header').bounding_box()
+    assert page.locator('#send-one-brief').bounding_box()['y'] >= bar['y'] + bar['height']
     expect(page.locator('.docs-jump a').first).to_be_hidden()
     page.goto(base + '/docs/unknown')
     expect(page.get_by_role('heading', name='Page not found')).to_be_visible()

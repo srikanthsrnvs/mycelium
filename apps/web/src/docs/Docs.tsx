@@ -7,6 +7,7 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Copy, Menu, X } from 'lucid
 import { SetupForAgents } from '../components/SetupForAgents';
 import { current, diagramFor, latest, linkFor, pages, repo, type Page } from './catalog';
 import { SearchDocs } from './Search';
+import header from '../components/SiteHeader.module.css';
 import './docs.css';
 
 function CopyButton({ label, read }: { label: string; read: () => string }) {
@@ -110,30 +111,30 @@ function Navigation() {
 function Header({ source }: { source: string }) {
   const drawer = useRef<HTMLDialogElement>(null);
   return (
-    <header className="docs-bar">
-      <div className="docs-width">
+    <>
+      <header className={header.nav}>
         <a className="docs-logo" href="/docs">
-          <img src="/mark.svg" width="25" alt="" />Mycelium <span>Docs</span>
+          <img src="/mark.svg" alt="" />Mycelium <span>Docs</span>
         </a>
         <SearchDocs source={source} />
-        <div className="docs-links">
-          <a href={repo}>GitHub <ArrowUpRight size={15} /></a>
+        <nav className="docs-links" aria-label="Mycelium">
+          <a href={repo}>GitHub</a>
+          <a href="/">Open app <ArrowUpRight size={14} /></a>
+          <button className="docs-menu" aria-label="Browse docs" onClick={() => drawer.current?.showModal()}>
+            <Menu size={19} />
+          </button>
+        </nav>
+      </header>
+      <dialog className="docs-drawer" ref={drawer} aria-label="Browse docs"
+        onClick={e => { if (e.target === e.currentTarget) drawer.current?.close(); }}>
+        <div>
+          <button aria-label="Close navigation" onClick={() => drawer.current?.close()}><X size={20} /></button>
           <a href="/">Open Mycelium <ArrowUpRight size={15} /></a>
+          <a href={repo}>GitHub <ArrowUpRight size={15} /></a>
+          <Navigation />
         </div>
-        <button className="docs-menu" aria-label="Browse docs" onClick={() => drawer.current?.showModal()}>
-          <Menu size={21} />
-        </button>
-        <dialog className="docs-drawer" ref={drawer} aria-label="Browse docs"
-          onClick={e => { if (e.target === e.currentTarget) drawer.current?.close(); }}>
-          <div>
-            <button aria-label="Close navigation" onClick={() => drawer.current?.close()}><X size={20} /></button>
-            <a href="/">Open Mycelium <ArrowUpRight size={15} /></a>
-            <a href={repo}>GitHub <ArrowUpRight size={15} /></a>
-            <Navigation />
-          </div>
-        </dialog>
-      </div>
-    </header>
+      </dialog>
+    </>
   );
 }
 
@@ -197,25 +198,22 @@ function Article({ page, source }: { page: Page; source: string }) {
   return (
     <>
       <main id="article" className="docs-main">
-        <div className="docs-kicker">
-          <span className={headings.length ? 'docs-section' : undefined}>{page.group}</span>
-          {headings.length > 0 && (
-            <details className="docs-jump">
-              <summary>On this page</summary>
-              {headings.map(h => (
-                <a key={h.id} href={'#' + h.id} onClick={e => {
-                  e.currentTarget.closest('details')!.open = false;
-                }}>{h.label}</a>
-              ))}
-            </details>
-          )}
-          <CopyButton label="Copy page" read={() => source} />
-        </div>
+        {headings.length > 0 && (
+          <details className="docs-jump">
+            <summary>On this page</summary>
+            {headings.map(h => (
+              <a key={h.id} href={'#' + h.id} onClick={e => {
+                e.currentTarget.closest('details')!.open = false;
+              }}>{h.label}</a>
+            ))}
+          </details>
+        )}
         <article ref={article} data-page={page.file}>
           <Content page={page} source={source} />
         </article>
         <footer>
           <a href={repo + '/blob/main/docs/' + page.file}>View this page on GitHub <ArrowUpRight size={14} /></a>
+          <CopyButton label="Copy page" read={() => source} />
           <nav aria-label="Adjacent pages">
             {previous && <a href={previous.href} rel="prev"><ArrowLeft size={16} />{previous.title}</a>}
             {next && <a href={next.href} rel="next">{next.title}<ArrowRight size={16} /></a>}
@@ -245,7 +243,7 @@ export default function Docs() {
   return (
     <div className="docs">
       <Header source={source} />
-      <div className="docs-width docs-layout">
+      <div className="docs-layout">
         <aside><Navigation /></aside>
         {current ? <Article page={current} source={source} /> :
           <main className="docs-main"><h1>Page not found</h1><a href="/docs">Back to the overview</a></main>}
